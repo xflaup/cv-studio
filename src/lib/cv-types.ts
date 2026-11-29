@@ -4,6 +4,24 @@ export type SectionKey = "profile" | "experience" | "education" | "skills" | "la
 export type Entry = { id: string; [key: string]: string };
 export type Skill = { id: string; name: string; category: string; level: string };
 export const skillCategoryIds = ["programming", "frameworks", "tools", "hardware", "networking", "other", "soft"] as const;
+export const brandPalette = {
+  charcoal: "#29252D",
+  violet: "#7652A5",
+  background: "#F7F5F1",
+  surface: "#FFFFFF",
+  secondarySurface: "#E9E4EC",
+  muted: "#77717D",
+  border: "#E5E0E7",
+  charcoalSoft: "#49454E",
+  mutedLight: "#99939D",
+} as const;
+export const accentOptions = [
+  { name: "Violet", value: brandPalette.violet },
+  { name: "Blue", value: "#426B9B" },
+  { name: "Teal", value: "#397D78" },
+  { name: "Terracotta", value: "#B4654C" },
+  { name: "Green", value: "#547B56" },
+] as const;
 export type CV = {
   personal: { name: string; email: string; phone: string; location: string; linkedin: string; website: string; photo: string; dateOfBirth: string };
   profile: string;
@@ -28,7 +46,7 @@ export const defaultVisibility: Record<SectionKey, boolean> = {
 export const emptyCV: CV = {
   personal: { name: "", email: "", phone: "", location: "", linkedin: "", website: "", photo: "", dateOfBirth: "" },
   profile: "", experience: [], education: [], skills: [], languages: [], certifications: [], awards: [], drivingLicense: [], interests: [],
-  visibility: defaultVisibility, accent: "#7656a6", template: "modern", language: "en",
+  visibility: defaultVisibility, accent: brandPalette.violet, template: "modern", language: "en",
 };
 
 export const newEntry = (values: Record<string, string>): Entry => ({

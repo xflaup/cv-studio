@@ -5,6 +5,9 @@ export const metadata: Metadata = {
   title: "CVMAKER by xflaup — Make a CV that feels like you",
   description: "An open-source creative CV builder with distinct layouts, live preview, photo support and downloadable PDF export.",
   applicationName: "CVMAKER",
+  icons: {
+    icon: "/favicon.svg",
+  },
   authors: [{ name: "xflaup", url: "https://github.com/xflaup" }],
   creator: "xflaup",
   openGraph: {

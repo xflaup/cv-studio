@@ -1,6 +1,7 @@
 /* eslint jsx-a11y/alt-text: off -- react-pdf Image nodes render into the PDF document, not HTML. */
 import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { TextProps } from "@react-pdf/renderer";
+import { brandPalette } from "@/lib/cv-types";
 import type { CV, Entry, SectionKey } from "@/lib/cv-types";
 import { formatBirthDate } from "@/lib/cv-types";
 import { proficiencyLabel, t } from "@/lib/i18n";
@@ -12,18 +13,18 @@ Font.register({ family: "NotoLatinExtBold", src: "/fonts/noto-sans-latin-ext-700
 
 function makeStyles(accent: string) {
   return StyleSheet.create({
-    page: { size: "A4", padding: 0, fontFamily: "NotoLatin", color: "#292825", fontSize: 9 },
-    row: { flexDirection: "row", flexGrow: 1 }, side: { width: "31%", padding: 34, backgroundColor: "#f3f1ed" }, main: { width: "69%", padding: 42 },
-    full: { padding: 46 }, creativeSide: { width: "34%", padding: 36, backgroundColor: accent, color: "#fff" }, creativeMain: { width: "66%", padding: 42 },
+    page: { size: "A4", padding: 0, fontFamily: "NotoLatin", color: brandPalette.charcoal, fontSize: 9 },
+    row: { flexDirection: "row", flexGrow: 1 }, side: { width: "31%", padding: 34, backgroundColor: brandPalette.background }, main: { width: "69%", padding: 42 },
+    full: { padding: 46 }, creativeSide: { width: "34%", padding: 36, backgroundColor: accent, color: brandPalette.surface }, creativeMain: { width: "66%", padding: 42 },
     avatar: { width: 76, height: 76, objectFit: "cover", marginBottom: 28, borderRadius: 38 }, avatarSquare: { width: 76, height: 76, objectFit: "cover", marginBottom: 24 },
     initials: { fontSize: 20, color: accent, marginBottom: 28 }, name: { fontFamily: "NotoLatinBold", fontSize: 31, marginBottom: 7, lineHeight: 1.05 },
     nameEditorial: { fontFamily: "NotoLatin", fontSize: 43, marginBottom: 9, lineHeight: 1.02 }, eyebrow: { fontSize: 7, letterSpacing: 2, color: accent, marginBottom: 14 },
-    contact: { color: "#5f5b56", fontSize: 8, marginBottom: 7, lineHeight: 1.4 }, contactLight: { color: "#f0ebf6", fontSize: 8, marginBottom: 8, lineHeight: 1.4 },
+    contact: { color: brandPalette.charcoalSoft, fontSize: 8, marginBottom: 7, lineHeight: 1.4 }, contactLight: { color: brandPalette.surface, fontSize: 8, marginBottom: 8, lineHeight: 1.4 },
     section: { marginTop: 16, marginBottom: 9 }, sectionTitle: { color: accent, fontSize: 8, letterSpacing: 1.7, marginBottom: 10, textTransform: "uppercase" },
-    sectionTitleLight: { color: "#fff", fontSize: 8, letterSpacing: 1.6, marginBottom: 10 }, item: { marginBottom: 13 }, itemTitle: { fontSize: 9, fontFamily: "NotoLatinBold", marginBottom: 4 },
-    itemMeta: { color: accent, fontSize: 8, marginBottom: 5 }, itemDate: { color: "#7f7a72", fontSize: 7, marginBottom: 4 }, body: { fontSize: 8.5, color: "#57534e", lineHeight: 1.5, marginBottom: 4 },
-    skill: { fontSize: 8, color: "#55514c", marginBottom: 5 }, skillLight: { fontSize: 8, color: "#f0ebf6", marginBottom: 6 },
-    rule: { borderBottom: "1 solid #e4e0d9", marginTop: 13, marginBottom: 14 },
+    sectionTitleLight: { color: brandPalette.surface, fontSize: 8, letterSpacing: 1.6, marginBottom: 10 }, item: { marginBottom: 13 }, itemTitle: { fontSize: 9, fontFamily: "NotoLatinBold", marginBottom: 4 },
+    itemMeta: { color: accent, fontSize: 8, marginBottom: 5 }, itemDate: { color: brandPalette.muted, fontSize: 7, marginBottom: 4 }, body: { fontSize: 8.5, color: brandPalette.charcoalSoft, lineHeight: 1.5, marginBottom: 4 },
+    skill: { fontSize: 8, color: brandPalette.charcoalSoft, marginBottom: 5 }, skillLight: { fontSize: 8, color: brandPalette.surface, marginBottom: 6 },
+    rule: { borderBottom: "1 solid " + brandPalette.border, marginTop: 13, marginBottom: 14 },
   });
 }
 

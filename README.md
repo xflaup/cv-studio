@@ -8,6 +8,18 @@ CVMAKER helps people create a clear, polished CV without wrestling with page lay
 
 The project favors thoughtful typography, flexible layouts and privacy by default. CVMAKER is free and open source under the MIT License. Your document is saved locally in your browser; the app does not require an account or send CV data to a service.
 
+## Visual identity
+
+![CVMAKER by xflaup](public/brand/logo.svg)
+
+The identity uses a minimal document mark and a restrained editorial palette: charcoal `#29252D`, violet `#7652A5`, warm background `#F7F5F1`, and soft neutral surfaces.
+
+- [Full logo for light backgrounds](public/brand/logo.svg)
+- [Full logo for dark backgrounds](public/brand/logo-dark.svg)
+- [Compact logo](public/brand/logo-compact.svg)
+- [Icon mark](public/brand/icon.svg)
+- [Favicon](public/favicon.svg)
+
 ## Features
 
 - Four distinct CV layouts: Modern Sidebar, Editorial, Creative Split and Professional
@@ -99,6 +111,8 @@ CVMAKER stores your CV in LocalStorage in the browser you are using. Profile pho
 ```text
 cv-studio/
 ├── public/
+│   ├── brand/                  # CVMAKER SVG logos and icon mark
+│   ├── favicon.svg             # CVMAKER browser icon
 │   └── fonts/                  # Licensed Noto Sans PDF font files
 ├── src/
 │   ├── app/

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 292 64" fill="none">
+  <path d="M5 14h21l7 7v32H5V14Z" fill="#E9E4EC" stroke="#7652A5" stroke-width="1.5"/>
+  <path d="M26 14v7h7" stroke="#7652A5" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M12 26h13M12 31h12M12 36h8" stroke="#7652A5" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M12 7h19l7 7v34H12V7Z" fill="#F7F5F1" stroke="#29252D" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="M31 7v7h7" stroke="#29252D" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="M19 20h12M19 25h12M19 30h8" stroke="#7652A5" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="51" y="31" fill="#29252D" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" letter-spacing="1.35">CVMAKER</text>
+  <text x="52" y="47" fill="#77717D" font-family="Arial, Helvetica, sans-serif" font-size="10" letter-spacing=".35">by xflaup</text>
+</svg>
