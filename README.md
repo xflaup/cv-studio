@@ -35,6 +35,9 @@ The identity uses a minimal document mark and a restrained editorial palette: ch
 - JPG, PNG and WebP profile photo upload, resized and compressed in the browser
 - Five accent colors and responsive editor / preview modes
 - LocalStorage autosave and reset
+- Manage multiple independent CV documents: create, open, duplicate, rename and delete
+- Import and export individual CVs as versioned `.cvmaker.json` files
+- One-time migration of the previous single-CV save into the document library
 - A4 PDF generation and direct download with selectable text, multiple-page support and Slovak diacritics
 - No backend, account system or cloud synchronization
 
@@ -91,20 +94,21 @@ The production app is served at [http://localhost:3000](http://localhost:3000) b
 
 ## How to use
 
-1. Choose **SK** or **EN** in the header. The interface and generated CV labels change language; your own text stays as entered.
-2. Choose one of the four CV layouts. Switching layouts does not remove your information.
-3. Enter your name, contact details, optional Date of Birth and professional profile.
-4. Add experience, education, skills, languages, certificates, awards, driving licence categories and interests as needed. Add a location to relevant individual entries when useful.
-5. Use each optional section’s visibility control to hide it from the CV while keeping its data.
-6. Optionally upload a JPG, PNG or WebP profile photo. CVMAKER resizes and compresses it in your browser before saving it locally.
-7. Choose an accent color and review the live preview.
-8. Select **Export PDF** to generate and download an A4 PDF using the selected layout and language.
+1. Open **Documents** to manage CVs. Create a new document, open an existing one, or duplicate it before making a tailored version.
+2. Choose **SK** or **EN** in the editor. The interface and generated CV labels change language; your own text stays as entered.
+3. Choose one of the four CV layouts. Switching layouts does not remove your information.
+4. Enter your name, contact details, optional Date of Birth and professional profile.
+5. Add experience, education, skills, languages, certificates, awards, driving licence categories and interests as needed. Add a location to relevant individual entries when useful.
+6. Use each optional section’s visibility control to hide it from the CV while keeping its data.
+7. Optionally upload a JPG, PNG or WebP profile photo. CVMAKER resizes and compresses it in your browser before saving it locally.
+8. Choose an accent color and review the live preview.
+9. Select **Export PDF** to generate and download an A4 PDF using the selected layout and language. In **Documents**, use **Export JSON** to save one CV for backup or transfer, or **Import JSON** to add a CVMAKER export as a new document.
 
 Use **Reset** to clear the CV from this browser after confirming the action.
 
 ## Privacy
 
-CVMAKER stores your CV in LocalStorage in the browser you are using. Profile photos are resized in the browser and stored with the CV. The application has no backend, account system or cloud synchronization, and it does not send personal information to an external service. Clearing this browser's site data removes the locally saved CV.
+CVMAKER stores your documents in LocalStorage in the browser you are using. Profile photos are resized in the browser and stored with their CV. The application has no backend, account system or cloud synchronization, and it does not send personal information to an external service. Clearing this browser's site data removes locally saved documents. The previous single-CV LocalStorage format is migrated to the document library on first launch; the old copy is removed only after the new store is written and verified.
 
 ## Project structure
 
@@ -119,12 +123,13 @@ cv-studio/
 │   │   ├── globals.css         # Application and responsive styles
 │   │   ├── icon.svg            # CVMAKER application icon
 │   │   ├── layout.tsx          # Root layout and page metadata
-│   │   └── page.tsx            # CV editor, persistence and export action
+│   │   └── page.tsx            # CV editor, document manager and export actions
 │   ├── components/
 │   │   ├── CVDocument.tsx      # Localized PDF document templates
 │   │   └── ResumePreview.tsx   # Localized live HTML CV templates
 │   └── lib/
 │       ├── cv-types.ts         # Shared CV types, defaults and date formatting
+│       ├── document-storage.ts # Versioned LocalStorage, migration and JSON format
 │       └── i18n.ts             # Strongly typed English and Slovak copy
 ├── LICENSE
 ├── package.json
