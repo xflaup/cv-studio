@@ -224,6 +224,77 @@ textarea:focus-visible {
   border-color: var(--color-border);
 }
 
+.pdf-export {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.pdf-export-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 9px);
+  right: 0;
+  width: min(320px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-surface);
+  box-shadow: 0 12px 34px rgb(41 37 45 / 13%);
+}
+
+.pdf-export-menu[hidden] {
+  display: none;
+}
+
+.pdf-export-option {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-charcoal);
+  text-align: left;
+}
+
+.pdf-export-option:hover:not(:disabled) {
+  background: var(--color-background);
+}
+
+.pdf-export-option:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.pdf-export-option span {
+  display: grid;
+  gap: 4px;
+}
+
+.pdf-export-option strong {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pdf-export-option small {
+  color: var(--color-muted);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.pdf-export-option em {
+  flex: 0 0 auto;
+  padding-top: 1px;
+  color: var(--color-muted);
+  font-size: 8px;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+
 .button-secondary:hover {
   background: var(--color-surface);
   border-color: var(--color-muted-light);
