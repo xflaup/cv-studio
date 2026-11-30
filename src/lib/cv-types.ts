@@ -1,6 +1,22 @@
 export type Language = "en" | "sk";
 export type TemplateId = "modern" | "editorial" | "creative" | "professional";
 export type SectionKey = "profile" | "experience" | "education" | "skills" | "languages" | "certifications" | "awards" | "drivingLicense" | "interests";
+export type FontFamily = "noto" | "system";
+export type DensityPreset = "compact" | "balanced" | "spacious" | "custom";
+export type DesignSettings = {
+  fontFamily: FontFamily;
+  bodyFontSize: number;
+  nameFontSize: number;
+  sectionHeadingSize: number;
+  bodyFontWeight: 400 | 500 | 600 | 700;
+  lineHeight: number;
+  letterSpacing: number;
+  density: DensityPreset;
+  pageMargin: number;
+  sectionSpacing: number;
+  entrySpacing: number;
+  paragraphSpacing: number;
+};
 export type Entry = { id: string; [key: string]: string };
 export type Skill = { id: string; name: string; category: string; level: string };
 export const skillCategoryIds = ["programming", "frameworks", "tools", "hardware", "networking", "other", "soft"] as const;
@@ -34,6 +50,8 @@ export type CV = {
   drivingLicense: string[];
   interests: Entry[];
   visibility: Record<SectionKey, boolean>;
+  sectionOrder: SectionKey[];
+  design: DesignSettings;
   accent: string;
   template: TemplateId;
   language: Language;
@@ -43,10 +61,26 @@ export const defaultVisibility: Record<SectionKey, boolean> = {
   profile: true, experience: true, education: true, skills: true, languages: true,
   certifications: true, awards: true, drivingLicense: true, interests: true,
 };
+export const defaultSectionOrder: SectionKey[] = ["profile", "experience", "education", "skills", "languages", "certifications", "awards", "drivingLicense", "interests"];
+export function reorderSections(order: SectionKey[], from: SectionKey, to: SectionKey, template: TemplateId): SectionKey[] {
+  const fromIndex = order.indexOf(from), toIndex = order.indexOf(to);
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return order;
+  const sidebarTemplate = template === "modern" || template === "creative";
+  if (sidebarTemplate && ((from === "skills" || from === "languages") !== (to === "skills" || to === "languages"))) return order;
+  const next = [...order];
+  next.splice(fromIndex, 1); next.splice(toIndex, 0, from);
+  return next;
+}
+export const defaultDesignSettings: DesignSettings = {
+  fontFamily: "noto", bodyFontSize: 8.5, nameFontSize: 31, sectionHeadingSize: 8,
+  bodyFontWeight: 400, lineHeight: 1.5, letterSpacing: 1.7,
+  density: "balanced", pageMargin: 24, sectionSpacing: 24, entrySpacing: 15, paragraphSpacing: 6,
+};
 export const emptyCV: CV = {
   personal: { name: "", email: "", phone: "", location: "", linkedin: "", website: "", photo: "", dateOfBirth: "" },
   profile: "", experience: [], education: [], skills: [], languages: [], certifications: [], awards: [], drivingLicense: [], interests: [],
-  visibility: defaultVisibility, accent: brandPalette.violet, template: "modern", language: "en",
+  visibility: defaultVisibility, sectionOrder: defaultSectionOrder, design: defaultDesignSettings,
+  accent: brandPalette.violet, template: "modern", language: "en",
 };
 
 export const newEntry = (values: Record<string, string>): Entry => ({

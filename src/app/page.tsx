@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CV, Entry, Language, SectionKey, Skill } from "@/lib/cv-types";
-import { accentOptions, emptyCV, newEntry, newSkill, skillCategoryIds } from "@/lib/cv-types";
+import { accentOptions, defaultDesignSettings, defaultSectionOrder, emptyCV, newEntry, newSkill, reorderSections, skillCategoryIds } from "@/lib/cv-types";
 import { createDocument, createStore, loadDocumentStore, makeDocumentExport, normalizeCV, parseDocumentExport, saveDocumentStore, uniqueDocumentName, type DocumentStore } from "@/lib/document-storage";
-import { t, type TranslationKey } from "@/lib/i18n";
+import { sectionLabelKeys, t, type TranslationKey } from "@/lib/i18n";
 import ResumePreview, { templates } from "@/components/ResumePreview";
 import Brand from "@/components/Brand";
 import Image from "next/image";
 import type { DocumentProps } from "@react-pdf/renderer";
+import SectionOrderEditor from "@/components/SectionOrderEditor";
+import { CVEditHistory } from "@/lib/edit-history";
 
 type FieldDef = { key: string; label: TranslationKey; placeholder?: TranslationKey; area?: boolean; wide?: boolean };
 type GroupKey = "experience" | "education" | "languages" | "certifications" | "awards" | "interests";
@@ -43,10 +45,14 @@ function Field({ label, value, placeholder, area, wide, type = "text", onChange 
 function SelectField({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
   return <label className="field"><span>{label}</span><select value={value} onChange={e => onChange(e.target.value)}>{options.map((option, i) => <option key={option.value || "empty-" + i} value={option.value}>{option.label}</option>)}</select></label>;
 }
+function DesignSlider({ label, value, min, max, step, suffix, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix?: string; onChange: (value: number) => void }) {
+  return <label className="design-control"><span>{label}</span><input type="range" min={min} max={max} step={step} value={value} aria-label={label} onChange={event => onChange(Number(event.target.value))} /><output>{value}{suffix || ""}</output></label>;
+}
 function LanguageSwitch({ language, label, onChange }: { language: Language; label: string; onChange: (language: Language) => void }) {
   return <div className="language-switch" role="group" aria-label={label}><button type="button" className={language === "sk" ? "selected" : ""} onClick={() => onChange("sk")} aria-pressed={language === "sk"}>SK</button><button type="button" className={language === "en" ? "selected" : ""} onClick={() => onChange("en")} aria-pressed={language === "en"}>EN</button></div>;
 }
 function TemplateThumbnail({ id }: { id: string }) { return <div className={"template-thumb thumb-" + id}><span /><i /><b /><em /><small /><strong /></div>; }
+const currentTimestamp = () => Date.now();
 
 async function compressPhoto(file: File, labels: ReturnType<typeof t>): Promise<string> {
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error(labels.chooseImage);
@@ -63,24 +69,67 @@ export default function Home() {
   const [store, setStore] = useState<DocumentStore | null>(null), [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState("Saved on this device"), [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
   const [view, setView] = useState<"editor" | "documents">("editor"), [docMessage, setDocMessage] = useState("");
+  const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false });
   const [exporting, setExporting] = useState(false), [photoError, setPhotoError] = useState(""), [exportError, setExportError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null), importRef = useRef<HTMLInputElement>(null);
+  const storeRef = useRef<DocumentStore | null>(null), historyRef = useRef(new CVEditHistory());
   const activeDocument = store?.documents.find(document => document.id === store.activeDocumentId);
+  const activeDocumentId = store?.activeDocumentId;
   const cv = activeDocument?.cv ?? emptyCV, labels = t(cv.language);
-  useEffect(() => { const timer = window.setTimeout(() => { const result = loadDocumentStore(localStorage); setStore(result.store); if (result.warning) setSaved(t(result.store.documents[0].cv.language).storageError); setLoaded(true); }, 0); return () => window.clearTimeout(timer); }, []);
+  const mainSectionKeys = cv.template === "modern" || cv.template === "creative" ? cv.sectionOrder.filter(key => key !== "skills" && key !== "languages") : cv.sectionOrder;
+  const sidebarSectionKeys = cv.template === "modern" || cv.template === "creative" ? cv.sectionOrder.filter(key => key === "skills" || key === "languages") : [];
+  useEffect(() => { const timer = window.setTimeout(() => { const result = loadDocumentStore(localStorage); storeRef.current = result.store; setStore(result.store); if (result.warning) setSaved(t(result.store.documents[0].cv.language).storageError); setLoaded(true); }, 0); return () => window.clearTimeout(timer); }, []);
+  useEffect(() => { storeRef.current = store; }, [store]);
+  useEffect(() => { if (activeDocumentId) setHistoryAvailability(historyRef.current.getAvailability(activeDocumentId)); else setHistoryAvailability({ undo: false, redo: false }); }, [activeDocumentId]);
   useEffect(() => { if (!loaded || !store) return; const timer = window.setTimeout(() => { setSaved(labels.saving); try { saveDocumentStore(localStorage, store); setSaved(labels.saved); } catch { setSaved(labels.storageError); } }, 350); return () => window.clearTimeout(timer); }, [store, loaded, labels]);
-  const updateCV = (updater: (current: CV) => CV) => setStore(previous => {
-    if (!previous) return previous;
-    const now = new Date().toISOString();
-    return { ...previous, documents: previous.documents.map(document => document.id === previous.activeDocumentId ? { ...document, cv: updater(document.cv), updatedAt: now } : document) };
-  });
-  const updatePersonal = (key: keyof CV["personal"], value: string) => updateCV(prev => ({ ...prev, personal: { ...prev.personal, [key]: value } }));
-  const updateEntry = (group: GroupKey, id: string, key: string, value: string) => updateCV(prev => ({ ...prev, [group]: (prev[group] as Entry[]).map(entry => entry.id === id ? { ...entry, [key]: value } : entry) }));
+  const updateCV = (updater: (current: CV) => CV, historyGroup = "") => {
+    const previous = storeRef.current ?? store; if (!previous) return;
+    const document = previous.documents.find(item => item.id === previous.activeDocumentId); if (!document) return;
+    const nextCV = updater(document.cv); if (nextCV === document.cv) return;
+    const now = currentTimestamp();
+    historyRef.current.record(document.id, document.cv, historyGroup, now);
+    setHistoryAvailability(historyRef.current.getAvailability(document.id));
+    const updatedAt = new Date(now).toISOString();
+    const nextStore = { ...previous, documents: previous.documents.map(item => item.id === document.id ? { ...item, cv: nextCV, updatedAt } : item) };
+    storeRef.current = nextStore; setStore(nextStore);
+  };
+  const travelHistory = useCallback((direction: "undo" | "redo") => {
+    const previous = storeRef.current; if (!previous) return;
+    const document = previous.documents.find(item => item.id === previous.activeDocumentId); if (!document) return;
+    const target = direction === "undo" ? historyRef.current.undo(document.id, document.cv) : historyRef.current.redo(document.id, document.cv);
+    if (!target) return;
+    setHistoryAvailability(historyRef.current.getAvailability(document.id));
+    const nextStore = { ...previous, documents: previous.documents.map(item => item.id === document.id ? { ...item, cv: target, updatedAt: new Date().toISOString() } : item) };
+    storeRef.current = nextStore; setStore(nextStore);
+  }, []);
+  useEffect(() => {
+    if (!loaded || view !== "editor") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "z") { event.preventDefault(); travelHistory(event.shiftKey ? "redo" : "undo"); }
+      else if (key === "y" && event.ctrlKey) { event.preventDefault(); travelHistory("redo"); }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [loaded, view, store?.activeDocumentId, travelHistory]);
+  const updatePersonal = (key: keyof CV["personal"], value: string) => updateCV(prev => ({ ...prev, personal: { ...prev.personal, [key]: value } }), `personal.${key}`);
+  const updateEntry = (group: GroupKey, id: string, key: string, value: string) => updateCV(prev => ({ ...prev, [group]: (prev[group] as Entry[]).map(entry => entry.id === id ? { ...entry, [key]: value } : entry) }), `${group}.${id}.${key}`);
   const addEntry = (group: Group) => updateCV(prev => ({ ...prev, [group.key]: [...prev[group.key], newEntry(Object.fromEntries(group.fields.map(f => [f.key, ""])))] }));
   const removeEntry = (group: GroupKey, id: string) => updateCV(prev => ({ ...prev, [group]: (prev[group] as Entry[]).filter(e => e.id !== id) }));
   const toggleSection = (section: SectionKey) => updateCV(prev => ({ ...prev, visibility: { ...prev.visibility, [section]: !prev.visibility[section] } }));
-  const updateSkill = (id: string, key: keyof Skill, value: string) => updateCV(prev => ({ ...prev, skills: prev.skills.map(skill => skill.id === id ? { ...skill, [key]: value } : skill) }));
+  const updateSkill = (id: string, key: keyof Skill, value: string) => updateCV(prev => ({ ...prev, skills: prev.skills.map(skill => skill.id === id ? { ...skill, [key]: value } : skill) }), `skill.${id}.${key}`);
   const addSkill = () => updateCV(prev => ({ ...prev, skills: [...prev.skills, newSkill()] }));
+  const updateDesign = <K extends keyof CV["design"],>(key: K, value: CV["design"][K]) => updateCV(prev => ({ ...prev, design: { ...prev.design, [key]: value, ...(["pageMargin", "sectionSpacing", "entrySpacing", "paragraphSpacing"].includes(key) ? { density: "custom" as const } : {}) } }), `design.${key}`);
+  const moveSection = (from: SectionKey, to: SectionKey) => updateCV(prev => {
+    const sectionOrder = reorderSections(prev.sectionOrder, from, to, prev.template);
+    return sectionOrder === prev.sectionOrder ? prev : { ...prev, sectionOrder };
+  });
+  const setDensity = (density: CV["design"]["density"]) => {
+    const values = density === "compact" ? { sectionSpacing: 16, entrySpacing: 10, paragraphSpacing: 3 } : density === "spacious" ? { sectionSpacing: 32, entrySpacing: 26, paragraphSpacing: 10 } : { sectionSpacing: defaultDesignSettings.sectionSpacing, entrySpacing: defaultDesignSettings.entrySpacing, paragraphSpacing: defaultDesignSettings.paragraphSpacing };
+    updateCV(prev => ({ ...prev, design: { ...prev.design, density, ...values } }), "design.density");
+  };
   const handlePhoto = async (file?: File) => { if (!file) return; setPhotoError(""); try { updatePersonal("photo", await compressPhoto(file, labels)); } catch (error) { setPhotoError(error instanceof Error ? error.message : labels.imageError); } if (fileRef.current) fileRef.current.value = ""; };
   const exportPDF = async () => {
     setExporting(true); setExportError("");
@@ -116,7 +165,8 @@ export default function Home() {
   const deleteDocument = (documentId: string) => {
     if (!store) return;
     const target = store.documents.find(item => item.id === documentId); if (!target || !window.confirm(labels.deleteDocumentConfirm.replace("{name}", target.name))) return;
-    if (store.documents.length === 1) { const replacement = createDocument(cv.language === "sk" ? "Môj životopis" : "My CV", normalizeCV({ ...emptyCV, language: cv.language })); setStore(createStore([replacement], replacement.id)); setView("editor"); return; }
+    historyRef.current.remove(target.id);
+    if (store.documents.length === 1) { const replacement = createDocument(cv.language === "sk" ? "Môj životopis" : "My CV", normalizeCV({ ...emptyCV, language: cv.language })); setStore(createStore([replacement], replacement.id)); setView("editor"); setHistoryAvailability({ undo: false, redo: false }); return; }
     const documents = store.documents.filter(item => item.id !== documentId);
     setStore(createStore(documents, store.activeDocumentId === documentId ? documents[0].id : store.activeDocumentId));
   };
@@ -148,12 +198,12 @@ export default function Home() {
     {exportError && <p className="error-message" role="alert">{exportError}</p>}
     <div className="mobile-tabs"><button className={activeTab === "edit" ? "selected" : ""} onClick={() => setActiveTab("edit")}>{cv.language === "sk" ? "Upraviť" : "Edit CV"}</button><button className={activeTab === "preview" ? "selected" : ""} onClick={() => setActiveTab("preview")}>{cv.language === "sk" ? "Náhľad" : "Preview"}</button></div>
     <div className="workspace"><div className={"editor-panel " + (activeTab === "preview" ? "mobile-hidden" : "")}>
-      <div className="panel-intro"><div><span className="step-number">01</span><h2>{labels.build}</h2></div><p>{labels.buildHint}</p></div>
+      <div className="panel-intro"><div className="panel-intro-top"><div><span className="step-number">01</span><h2>{labels.build}</h2></div><div className="history-actions"><button type="button" className="button-secondary" aria-label={labels.undoHint} title={labels.undoHint} disabled={!historyAvailability.undo} onClick={() => travelHistory("undo")}>↶</button><button type="button" className="button-secondary" aria-label={labels.redoHint} title={labels.redoHint} disabled={!historyAvailability.redo} onClick={() => travelHistory("redo")}>↷</button></div></div><p>{labels.buildHint}</p></div>
       <section className="form-section editor-group">{sectionHeading(labels.personal, labels.personalHint, "profile", false)}
         <div className="photo-control">{cv.personal.photo ? <Image src={cv.personal.photo} alt={cv.language === "sk" ? "Náhľad profilovej fotografie" : "Profile preview"} width={100} height={100} unoptimized /> : <div className="photo-placeholder">+</div>}<div><strong>{labels.photo}</strong><p>{labels.photoHint}</p><button type="button" className="text-button" onClick={() => fileRef.current?.click()}>{cv.personal.photo ? labels.replace : labels.upload}</button>{cv.personal.photo && <button type="button" className="text-button remove-photo" onClick={() => updatePersonal("photo", "")}>{labels.remove}</button>}<input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e => void handlePhoto(e.target.files?.[0])} />{photoError && <p role="alert" className="photo-error">{photoError}</p>}</div></div>
         <div className="field-grid"><Field label={labels.fullName} value={cv.personal.name} placeholder={labels.fullNamePlaceholder} onChange={v => updatePersonal("name", v)} /><Field label={labels.email} value={cv.personal.email} placeholder={labels.emailPlaceholder} onChange={v => updatePersonal("email", v)} /><Field label={labels.phone} value={cv.personal.phone} placeholder={labels.phonePlaceholder} onChange={v => updatePersonal("phone", v)} /><Field label={labels.location} value={cv.personal.location} placeholder={labels.locationPlaceholder} onChange={v => updatePersonal("location", v)} /><Field label={labels.linkedin} value={cv.personal.linkedin} placeholder={labels.linkedinPlaceholder} onChange={v => updatePersonal("linkedin", v)} /><Field label={labels.website} value={cv.personal.website} placeholder={labels.websitePlaceholder} onChange={v => updatePersonal("website", v)} /><Field label={labels.dateOfBirth} value={cv.personal.dateOfBirth} type="date" onChange={v => updatePersonal("dateOfBirth", v)} /></div>
       </section>
-      <section className="form-section editor-group">{sectionHeading(labels.profile, labels.profileHint, "profile", true)}<Field label={labels.profile} area wide value={cv.profile} placeholder={labels.profilePlaceholder} onChange={v => updateCV(prev => ({ ...prev, profile: v }))} /><p className="field-guidance">{labels.profileLength} <span>{cv.profile.length}/700</span></p></section>
+      <section className="form-section editor-group">{sectionHeading(labels.profile, labels.profileHint, "profile", true)}<Field label={labels.profile} area wide value={cv.profile} placeholder={labels.profilePlaceholder} onChange={v => updateCV(prev => ({ ...prev, profile: v }), "profile")} /><p className="field-guidance">{labels.profileLength} <span>{cv.profile.length}/700</span></p></section>
       {renderGroup(groups[0])}{renderGroup(groups[1])}
       <section className="form-section editor-group">{sectionHeading(labels.skills, labels.skillsHint, "skills", true)}{cv.skills.length === 0 && <p className="empty-note">{labels.noEntries}</p>}{cv.skills.map((skill, index) => <div className="entry-form skill-entry" key={skill.id}><div className="entry-caption"><span>{String(index + 1).padStart(2, "0")}</span><button aria-label={labels.removeEntry} onClick={() => updateCV(prev => ({ ...prev, skills: prev.skills.filter(x => x.id !== skill.id) }))}>{labels.remove}</button></div><div className="field-grid"><Field label={labels.skillName} value={skill.name} placeholder={labels.skillName} onChange={v => updateSkill(skill.id, "name", v)} /><SelectField label={labels.category} value={skill.category} options={[{ value: "", label: "—" }, ...labels.skillCategories.map((x, i) => ({ value: skillCategoryIds[i], label: x }))]} onChange={v => updateSkill(skill.id, "category", v)} /><SelectField label={labels.proficiency} value={skill.level} options={[{ value: "", label: "—" }, ...levels.map(level => ({ value: level, label: level === "native" ? labels.native : level }))]} onChange={v => updateSkill(skill.id, "level", v)} /></div></div>)}<button className="add-button" onClick={addSkill}>＋ {labels.addSkill}</button></section>
       {renderGroup(groups[2])}{renderGroup(groups[3])}{renderGroup(groups[4])}
@@ -161,6 +211,28 @@ export default function Home() {
       {renderGroup(groups[5])}
       <section className="form-section editor-group">{sectionHeading(labels.accent, labels.accentHint, "skills", false)}<div className="swatches">{accentOptions.map(c => <button key={c.value} className={"swatch " + (cv.accent === c.value || (c.name === "Violet" && cv.accent.toLowerCase() === "#7656a6") ? "active" : "")} style={{ "--swatch": c.value } as React.CSSProperties} aria-label={c.name} title={c.name} onClick={() => updateCV(prev => ({ ...prev, accent: c.value }))} />)}</div></section>
       <section className="form-section editor-group template-picker"><div className="group-heading"><h3>{labels.chooseLayout}</h3><p>{labels.layoutHint}</p></div><div className="template-grid">{templates.map(template => <button key={template.id} className={"template-option " + (cv.template === template.id ? "selected" : "")} onClick={() => updateCV(prev => ({ ...prev, template: template.id }))} aria-pressed={cv.template === template.id}><TemplateThumbnail id={template.id} /><span className="template-name">{labels[template.nameKey]}</span><span className="template-description">{labels[template.descKey]}</span></button>)}</div></section>
+      <details className="design-settings"><summary>{labels.design}<span>{labels.designDescription}</span></summary>
+        <section className="design-group"><h3>{labels.typography}</h3>
+          <label className="design-control"><span>{labels.fontFamily}</span><select value={cv.design.fontFamily} onChange={event => updateDesign("fontFamily", event.target.value as CV["design"]["fontFamily"])}><option value="noto">{labels.notoFont}</option><option value="system">{labels.systemFont}</option></select><output /></label>
+          <DesignSlider label={labels.bodyFontSize} value={cv.design.bodyFontSize} min={8} max={12} step={0.5} suffix=" pt" onChange={value => updateDesign("bodyFontSize", value)} />
+          <DesignSlider label={labels.nameSize} value={cv.design.nameFontSize} min={20} max={36} step={1} suffix=" pt" onChange={value => updateDesign("nameFontSize", value)} />
+          <DesignSlider label={labels.sectionHeadingSize} value={cv.design.sectionHeadingSize} min={8} max={18} step={1} suffix=" pt" onChange={value => updateDesign("sectionHeadingSize", value)} />
+          <label className="design-control"><span>{labels.bodyFontWeight}</span><select value={cv.design.bodyFontWeight} onChange={event => updateDesign("bodyFontWeight", Number(event.target.value) as CV["design"]["bodyFontWeight"])}><option value="400">{labels.normalWeight}</option><option value="700">{labels.boldWeight}</option></select><output /></label>
+          <DesignSlider label={labels.lineHeight} value={cv.design.lineHeight} min={1} max={1.8} step={0.1} onChange={value => updateDesign("lineHeight", value)} />
+          <DesignSlider label={labels.letterSpacing} value={cv.design.letterSpacing} min={0} max={4} step={0.1} suffix=" px" onChange={value => updateDesign("letterSpacing", value)} />
+        </section>
+        <section className="design-group"><h3>{labels.pageLayout}</h3><p>{labels.pageLayoutHint}</p>
+          <div className="density-options" role="group" aria-label={labels.density}>{(["compact", "balanced", "spacious"] as const).map(density => <button type="button" key={density} aria-pressed={cv.design.density === density} onClick={() => setDensity(density)}>{labels[density]}</button>)}{cv.design.density === "custom" && <span>{labels.customDensity}</span>}</div>
+          <DesignSlider label={labels.pageMargins} value={cv.design.pageMargin} min={16} max={40} step={1} suffix=" pt" onChange={value => updateDesign("pageMargin", value)} />
+          <DesignSlider label={labels.sectionSpacing} value={cv.design.sectionSpacing} min={12} max={36} step={1} suffix=" px" onChange={value => updateDesign("sectionSpacing", value)} />
+          <DesignSlider label={labels.entrySpacing} value={cv.design.entrySpacing} min={8} max={32} step={1} suffix=" px" onChange={value => updateDesign("entrySpacing", value)} />
+          <DesignSlider label={labels.paragraphSpacing} value={cv.design.paragraphSpacing} min={0} max={16} step={1} suffix=" px" onChange={value => updateDesign("paragraphSpacing", value)} />
+        </section>
+        <section className="design-group"><h3>{labels.sectionOrder}</h3><p>{labels.dragInstructions}</p>
+          <h4>{labels.mainSections}</h4><SectionOrderEditor sections={mainSectionKeys} labels={Object.fromEntries(defaultSectionOrder.map(key => [key, labels[sectionLabelKeys[key]]])) as Record<SectionKey, string>} instructions={labels.dragInstructions} moveLabel={(name, direction) => (direction === "up" ? labels.moveSectionUp : labels.moveSectionDown).replace("{name}", name)} onMove={moveSection} />
+          {sidebarSectionKeys.length > 0 && <><h4>{labels.sidebarSections}</h4><SectionOrderEditor sections={sidebarSectionKeys} labels={Object.fromEntries(defaultSectionOrder.map(key => [key, labels[sectionLabelKeys[key]]])) as Record<SectionKey, string>} instructions={labels.dragInstructions} moveLabel={(name, direction) => (direction === "up" ? labels.moveSectionUp : labels.moveSectionDown).replace("{name}", name)} onMove={moveSection} /></>}
+        </section>
+      </details>
       <footer className="editor-footer"><span>{labels.privacyNotice}</span><span className="footer-brand">CVMAKER <i>by</i> <a href="https://github.com/xflaup" target="_blank" rel="noreferrer">xflaup</a></span></footer>
     </div><section className={"preview-panel " + (activeTab === "edit" ? "mobile-hidden" : "")} aria-label={cv.language === "sk" ? "Živý náhľad životopisu" : "Live CV preview"}><div className="preview-toolbar"><div><span className="live-dot" />{labels.livePreview}</div><span>{labels[templates.find(item => item.id === cv.template)!.nameKey].toUpperCase()} · {labels.a4}</span></div><div className="paper-wrap"><ResumePreview cv={cv} /></div><div className="preview-footnote">{labels.previewFoot}</div></section></div>
   </>}</main>;

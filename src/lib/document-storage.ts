@@ -1,14 +1,35 @@
-import { defaultVisibility, emptyCV, formatBirthDate, type CV, type Entry, type Skill } from "@/lib/cv-types";
+import { defaultDesignSettings, defaultSectionOrder, defaultVisibility, emptyCV, formatBirthDate, type CV, type DesignSettings, type Entry, type SectionKey, type Skill } from "@/lib/cv-types";
 
 export const DOCUMENT_STORAGE_KEY = "cvmaker-document-store-v2";
 export const LEGACY_STORAGE_KEY = "cv-studio-document";
 export type CVDocumentRecord = { id: string; name: string; createdAt: string; updatedAt: string; cv: CV };
 export type DocumentStore = { version: 2; activeDocumentId: string; documents: CVDocumentRecord[] };
-export type DocumentExport = { format: "cvmaker-document"; formatVersion: 1; exportedAt: string; document: { name: string; createdAt: string; updatedAt: string }; cv: CV };
+export type DocumentExport = { format: "cvmaker-document"; formatVersion: 2; exportedAt: string; document: { name: string; createdAt: string; updatedAt: string }; cv: CV };
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const id = () => globalThis.crypto?.randomUUID?.() ?? `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const validDate = (value: unknown) => typeof value === "string" && Boolean(formatBirthDate(value, "en"));
+function bounded(value: unknown, fallback: number, min: number, max: number) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+function normalizeDesign(raw: unknown): DesignSettings {
+  const source = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const weight = [400, 500, 600, 700].includes(Number(source.bodyFontWeight)) ? Number(source.bodyFontWeight) as DesignSettings["bodyFontWeight"] : defaultDesignSettings.bodyFontWeight;
+  return {
+    fontFamily: source.fontFamily === "system" ? "system" : "noto",
+    bodyFontSize: bounded(source.bodyFontSize, defaultDesignSettings.bodyFontSize, 8, 12),
+    nameFontSize: bounded(source.nameFontSize, defaultDesignSettings.nameFontSize, 20, 36),
+    sectionHeadingSize: bounded(source.sectionHeadingSize, defaultDesignSettings.sectionHeadingSize, 8, 18),
+    bodyFontWeight: weight,
+    lineHeight: bounded(source.lineHeight, defaultDesignSettings.lineHeight, 1, 1.8),
+    letterSpacing: bounded(source.letterSpacing, defaultDesignSettings.letterSpacing, 0, 4),
+    density: source.density === "compact" || source.density === "spacious" || source.density === "custom" ? source.density : "balanced",
+    pageMargin: bounded(source.pageMargin, defaultDesignSettings.pageMargin, 16, 40),
+    sectionSpacing: bounded(source.sectionSpacing, defaultDesignSettings.sectionSpacing, 12, 36),
+    entrySpacing: bounded(source.entrySpacing, defaultDesignSettings.entrySpacing, 8, 32),
+    paragraphSpacing: bounded(source.paragraphSpacing, defaultDesignSettings.paragraphSpacing, 0, 16),
+  };
+}
 function uniqueId(raw: unknown, fallback: string, used: Set<string>) {
   let value = typeof raw === "string" && raw ? raw : fallback;
   while (used.has(value)) value += "-";
@@ -41,6 +62,9 @@ export function normalizeCV(raw: unknown): CV {
   if (input.visibility && typeof input.visibility === "object") for (const key of Object.keys(visibility) as (keyof typeof visibility)[]) {
     const value = (input.visibility as Record<string, unknown>)[key]; if (typeof value === "boolean") visibility[key] = value;
   }
+  const validSections = new Set<SectionKey>(defaultSectionOrder);
+  const order = Array.isArray(input.sectionOrder) ? Array.from(new Set(input.sectionOrder.filter((key): key is SectionKey => typeof key === "string" && validSections.has(key as SectionKey)))) : [];
+  const sectionOrder = [...order, ...defaultSectionOrder.filter(key => !order.includes(key))];
   const text = (key: string) => typeof personal[key] === "string" ? personal[key] as string : "";
   return {
     personal: { name: text("name"), email: text("email"), phone: text("phone"), location: text("location"), linkedin: text("linkedin"), website: text("website"), photo: text("photo"), dateOfBirth: validDate(personal.dateOfBirth) ? personal.dateOfBirth as string : "" },
@@ -51,7 +75,8 @@ export function normalizeCV(raw: unknown): CV {
     certifications: entries(input.certifications, ["name", "issuer", "location", "date", "url", "idNumber"], "certificate", used),
     awards: entries(input.awards, ["name", "organizer", "location", "result", "year", "description"], "award", used),
     drivingLicense: Array.isArray(input.drivingLicense) ? input.drivingLicense.filter((value): value is string => typeof value === "string" && ["AM", "A1", "A2", "A", "B1", "B", "BE", "C", "CE", "D", "DE", "T"].includes(value)) : [],
-    interests: entries(input.interests, ["name"], "interest", used), visibility,
+    interests: entries(input.interests, ["name"], "interest", used), visibility, sectionOrder,
+    design: normalizeDesign(input.design),
     accent: typeof input.accent === "string" ? input.accent : emptyCV.accent,
     template: ["modern", "editorial", "creative", "professional"].includes(String(input.template)) ? input.template as CV["template"] : emptyCV.template,
     language: input.language === "sk" ? "sk" : "en",
@@ -111,14 +136,14 @@ export function saveDocumentStore(storage: StorageLike, store: DocumentStore) {
   storage.setItem(DOCUMENT_STORAGE_KEY, JSON.stringify(store));
 }
 export function makeDocumentExport(document: CVDocumentRecord): DocumentExport {
-  return { format: "cvmaker-document", formatVersion: 1, exportedAt: new Date().toISOString(), document: { name: document.name, createdAt: document.createdAt, updatedAt: document.updatedAt }, cv: normalizeCV(document.cv) };
+  return { format: "cvmaker-document", formatVersion: 2, exportedAt: new Date().toISOString(), document: { name: document.name, createdAt: document.createdAt, updatedAt: document.updatedAt }, cv: normalizeCV(document.cv) };
 }
 export function parseDocumentExport(raw: unknown): Omit<CVDocumentRecord, "id"> {
   if (!raw || typeof raw !== "object") throw new Error("invalid");
   const value = raw as Record<string, unknown>;
   if (value.format !== "cvmaker-document" || typeof value.formatVersion !== "number") throw new Error("invalid");
-  if (value.formatVersion > 1) throw new Error("newer");
-  if (value.formatVersion !== 1 || !value.document || typeof value.document !== "object" || !value.cv || typeof value.cv !== "object") throw new Error("invalid");
+  if (value.formatVersion > 2) throw new Error("newer");
+  if ((value.formatVersion !== 1 && value.formatVersion !== 2) || !value.document || typeof value.document !== "object" || !value.cv || typeof value.cv !== "object") throw new Error("invalid");
   const metadata = value.document as Record<string, unknown>;
   const now = new Date().toISOString();
   const timestamp = (candidate: unknown) => typeof candidate === "string" && Number.isFinite(Date.parse(candidate)) ? candidate : now;

@@ -39,6 +39,8 @@ The identity uses a minimal document mark and a restrained editorial palette: ch
 - Import and export individual CVs as versioned `.cvmaker.json` files
 - One-time migration of the previous single-CV save into the document library
 - A4 PDF generation and direct download with selectable text, multiple-page support and Slovak diacritics
+- Per-document section ordering, typography and page-spacing controls
+- Per-document Undo / Redo with keyboard shortcuts and grouped typing history
 - No backend, account system or cloud synchronization
 
 The optional Date of Birth field is saved as `YYYY-MM-DD` and displayed as `DD.MM.YYYY` in Slovak or `DD/MM/YYYY` in English. It is omitted from the CV when left empty.
@@ -103,12 +105,17 @@ The production app is served at [http://localhost:3000](http://localhost:3000) b
 7. Optionally upload a JPG, PNG or WebP profile photo. CVMAKER resizes and compresses it in your browser before saving it locally.
 8. Choose an accent color and review the live preview.
 9. Select **Export PDF** to generate and download an A4 PDF using the selected layout and language. In **Documents**, use **Export JSON** to save one CV for backup or transfer, or **Import JSON** to add a CVMAKER export as a new document.
+10. Expand **Design** to customize typography, choose Compact, Balanced or Spacious spacing, fine-tune the page layout, and reorder sections. Modern Sidebar and Creative Split keep Skills and Languages in the sidebar; the remaining sections can be reordered in the main content area. Editorial and Professional use one main content area. Use the adjacent arrow controls as an alternative to dragging.
+
+Undo and Redo are available during the current editing session with the toolbar buttons or `Ctrl/Cmd + Z`, `Ctrl/Cmd + Shift + Z` and `Ctrl + Y`. Text edits in the same field are grouped during short typing intervals. History is isolated by document, limited to 50 snapshots per document, and remains in memory only until the page is closed or refreshed; the CV itself continues to autosave.
 
 Use **Reset** to clear the CV from this browser after confirming the action.
 
 ## Privacy
 
-CVMAKER stores your documents in LocalStorage in the browser you are using. Profile photos are resized in the browser and stored with their CV. The application has no backend, account system or cloud synchronization, and it does not send personal information to an external service. Clearing this browser's site data removes locally saved documents. The previous single-CV LocalStorage format is migrated to the document library on first launch; the old copy is removed only after the new store is written and verified.
+CVMAKER stores your documents in LocalStorage in the browser you are using. Profile photos are resized in the browser and stored with their CV. The application has no backend, account system or cloud synchronization, and it does not send personal information to an external service. Clearing this browser's site data removes locally saved documents. The previous single-CV LocalStorage format is migrated to the document library on first launch; the old copy is removed only after the new store is written and verified. New design preferences are stored in each document. Editing history is session-only and is not included in LocalStorage or JSON exports.
+
+CVMAKER JSON exports use format version 2 and include the CV, section order and design settings. Version 1 exports remain supported; missing design settings are filled with safe defaults when imported.
 
 ## Project structure
 
@@ -125,11 +132,13 @@ cv-studio/
 │   │   ├── layout.tsx          # Root layout and page metadata
 │   │   └── page.tsx            # CV editor, document manager and export actions
 │   ├── components/
+│   │   ├── SectionOrderEditor.tsx # Accessible pointer and arrow controls for section order
 │   │   ├── CVDocument.tsx      # Localized PDF document templates
 │   │   └── ResumePreview.tsx   # Localized live HTML CV templates
 │   └── lib/
 │       ├── cv-types.ts         # Shared CV types, defaults and date formatting
 │       ├── document-storage.ts # Versioned LocalStorage, migration and JSON format
+│       ├── edit-history.ts     # Bounded, per-document in-memory undo / redo
 │       └── i18n.ts             # Strongly typed English and Slovak copy
 ├── LICENSE
 ├── package.json

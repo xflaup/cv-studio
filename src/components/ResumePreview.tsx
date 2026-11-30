@@ -2,6 +2,7 @@ import type { CV, Entry, SectionKey } from "@/lib/cv-types";
 import { formatBirthDate } from "@/lib/cv-types";
 import { proficiencyLabel, sectionLabelKeys, t } from "@/lib/i18n";
 import Image from "next/image";
+import { Fragment } from "react";
 
 function Avatar({ cv, shape = "circle" }: { cv: CV; shape?: "circle" | "square" }) {
   const initials = cv.personal.name.trim().split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
@@ -43,29 +44,31 @@ export const templates = [
 export default function ResumePreview({ cv }: { cv: CV }) {
   const p = cv.personal, labels = t(cv.language);
   const show = (key: SectionKey) => cv.visibility[key];
-  const title = <><p className="eyebrow">{labels.pdfDocument.toUpperCase()}</p><h1>{p.name || (cv.language === "sk" ? "Vaše meno" : "Your name")}</h1></>;
-  const sections = <>
-    {show("profile") && cv.profile.trim() && <Section title={labels[sectionLabelKeys.profile]}><p className="profile-copy">{cv.profile}</p></Section>}
-    {show("experience") && cv.experience.some(e => Object.entries(e).some(([key, value]) => key !== "id" && Boolean(value.trim()))) && <Section title={labels[sectionLabelKeys.experience]}><History items={cv.experience} kind="work" /></Section>}
-    {show("education") && cv.education.some(e => Object.entries(e).some(([key, value]) => key !== "id" && Boolean(value.trim()))) && <Section title={labels[sectionLabelKeys.education]}><History items={cv.education} kind="education" /></Section>}
-    {show("skills") && cv.template !== "modern" && cv.template !== "creative" && cv.skills.some(x => x.name.trim()) && <Section title={labels[sectionLabelKeys.skills]}><SkillList cv={cv} /></Section>}
-    {show("languages") && cv.template !== "modern" && cv.template !== "creative" && cv.languages.some(x => x.language) && <Section title={labels[sectionLabelKeys.languages]}><div>{cv.languages.filter(x => x.language).map((x, i) => <p className="language-line" key={x.id || i}><strong>{x.language}</strong><span>{proficiencyLabel(x.level || "", cv.language)}</span></p>)}</div></Section>}
-    {show("certifications") && cv.certifications.some(x => x.name || x.issuer) && <Section title={labels[sectionLabelKeys.certifications]}>{cv.certifications.filter(x => x.name || x.issuer).map((x, i) => <article className="resume-item" key={x.id || i}><div className="item-heading"><strong>{x.name}</strong><span>{x.date}</span></div><div className="item-subtitle">{[x.issuer, x.location].filter(Boolean).join(" · ")}</div>{x.idNumber && <p>{x.idNumber}</p>}{x.url && <p>{x.url}</p>}</article>)}</Section>}
-    {show("awards") && cv.awards.some(x => x.name || x.organizer) && <Section title={labels[sectionLabelKeys.awards]}>{cv.awards.filter(x => x.name || x.organizer).map((x, i) => <article className="resume-item" key={x.id || i}><div className="item-heading"><strong>{x.name}</strong><span>{x.year}</span></div><div className="item-subtitle">{[x.organizer, x.location, x.result].filter(Boolean).join(" · ")}</div>{x.description && <p>{x.description}</p>}</article>)}</Section>}
-    {show("drivingLicense") && cv.drivingLicense.length > 0 && <Section title={labels[sectionLabelKeys.drivingLicense]}><p className="profile-copy">{cv.drivingLicense.join(" · ")}</p></Section>}
-    {show("interests") && cv.interests.some(x => x.name) && <Section title={labels[sectionLabelKeys.interests]}><p className="profile-copy">{cv.interests.filter(x => x.name).map(x => x.name).join(" · ")}</p></Section>}
-  </>;
+  const title = <><p className="eyebrow">{labels.pdfDocument.toUpperCase()}</p><h1 style={{ fontFamily: "var(--cv-font)", fontSize: "var(--cv-name-size)" }}>{p.name || (cv.language === "sk" ? "Vaše meno" : "Your name")}</h1></>;
+  const sidebarSections = cv.template === "modern" || cv.template === "creative";
+  const sections: Record<SectionKey, React.ReactNode> = {
+    profile: show("profile") && cv.profile.trim() ? <Section title={labels[sectionLabelKeys.profile]}><p className="profile-copy">{cv.profile}</p></Section> : null,
+    experience: show("experience") && cv.experience.some(e => Object.entries(e).some(([key, value]) => key !== "id" && Boolean(value.trim()))) ? <Section title={labels[sectionLabelKeys.experience]}><History items={cv.experience} kind="work" /></Section> : null,
+    education: show("education") && cv.education.some(e => Object.entries(e).some(([key, value]) => key !== "id" && Boolean(value.trim()))) ? <Section title={labels[sectionLabelKeys.education]}><History items={cv.education} kind="education" /></Section> : null,
+    skills: show("skills") && !sidebarSections && cv.skills.some(x => x.name.trim()) ? <Section title={labels[sectionLabelKeys.skills]}><SkillList cv={cv} /></Section> : null,
+    languages: show("languages") && !sidebarSections && cv.languages.some(x => x.language) ? <Section title={labels[sectionLabelKeys.languages]}><div>{cv.languages.filter(x => x.language).map((x, i) => <p className="language-line" key={x.id || i}><strong>{x.language}</strong><span>{proficiencyLabel(x.level || "", cv.language)}</span></p>)}</div></Section> : null,
+    certifications: show("certifications") && cv.certifications.some(x => x.name || x.issuer) ? <Section title={labels[sectionLabelKeys.certifications]}>{cv.certifications.filter(x => x.name || x.issuer).map((x, i) => <article className="resume-item" key={x.id || i}><div className="item-heading"><strong>{x.name}</strong><span>{x.date}</span></div><div className="item-subtitle">{[x.issuer, x.location].filter(Boolean).join(" · ")}</div>{x.idNumber && <p>{x.idNumber}</p>}{x.url && <p>{x.url}</p>}</article>)}</Section> : null,
+    awards: show("awards") && cv.awards.some(x => x.name || x.organizer) ? <Section title={labels[sectionLabelKeys.awards]}>{cv.awards.filter(x => x.name || x.organizer).map((x, i) => <article className="resume-item" key={x.id || i}><div className="item-heading"><strong>{x.name}</strong><span>{x.year}</span></div><div className="item-subtitle">{[x.organizer, x.location, x.result].filter(Boolean).join(" · ")}</div>{x.description && <p>{x.description}</p>}</article>)}</Section> : null,
+    drivingLicense: show("drivingLicense") && cv.drivingLicense.length > 0 ? <Section title={labels[sectionLabelKeys.drivingLicense]}><p className="profile-copy">{cv.drivingLicense.join(" · ")}</p></Section> : null,
+    interests: show("interests") && cv.interests.some(x => x.name) ? <Section title={labels[sectionLabelKeys.interests]}><p className="profile-copy">{cv.interests.filter(x => x.name).map(x => x.name).join(" · ")}</p></Section> : null,
+  };
+  const orderedMainSections = cv.sectionOrder.filter(key => !sidebarSections || (key !== "skills" && key !== "languages")).map(key => <Fragment key={key}>{sections[key]}</Fragment>);
+  const orderedSidebarSections = cv.sectionOrder.filter(key => key === "skills" || key === "languages").map(key => <Fragment key={key}>{show(key) && key === "skills" && cv.skills.some(x => x.name.trim()) && <div className="side-block"><h2>{labels[sectionLabelKeys.skills]}</h2><SkillList cv={cv} sidebar /></div>}{show(key) && key === "languages" && cv.languages.some(x => x.language) && <div className="side-block"><h2>{labels[sectionLabelKeys.languages]}</h2>{cv.languages.filter(e => e.language).map((e, i) => <p className="language-line" key={e.id || i}><strong>{e.language}</strong><span>{proficiencyLabel(e.level || "", cv.language)}</span></p>)}</div>}</Fragment>);
   const isModern = cv.template === "modern", isCreative = cv.template === "creative", isEditorial = cv.template === "editorial";
   const sidebar = <aside className="resume-side">{isCreative && <div className="creative-number">01 <span>/ {labels.personal.toUpperCase()}</span></div>}<Avatar cv={cv} shape={isCreative ? "square" : "circle"} />{isCreative && <div className="creative-side-title">{(p.name || (cv.language === "sk" ? "Vaše meno" : "Your name")).split(" ").map((word, i) => <span key={i + ":" + word}>{word}</span>)}</div>}
     <div className="side-block"><h2>{labels.contact}</h2><Contact cv={cv} /></div>
-    {show("skills") && cv.skills.some(x => x.name.trim()) && <div className="side-block"><h2>{labels[sectionLabelKeys.skills]}</h2><SkillList cv={cv} sidebar /> </div>}
-    {show("languages") && cv.languages.some(x => x.language) && <div className="side-block"><h2>{labels[sectionLabelKeys.languages]}</h2>{cv.languages.filter(e => e.language).map((e, i) => <p className="language-line" key={e.id || i}><strong>{e.language}</strong><span>{proficiencyLabel(e.level || "", cv.language)}</span></p>)}</div>}
+    {orderedSidebarSections}
   </aside>;
-  return <article className={"resume template-" + cv.template} lang={cv.language} style={{ "--accent": cv.accent } as React.CSSProperties}>
+  return <article className={"resume template-" + cv.template} lang={cv.language} style={{ "--accent": cv.accent, "--cv-font": cv.design.fontFamily === "system" ? "Arial, Helvetica, sans-serif" : "var(--font-sans)", "--cv-body-size": `${cv.design.bodyFontSize}px`, "--cv-name-size": `${cv.design.nameFontSize}px`, "--cv-section-size": `${cv.design.sectionHeadingSize}px`, "--cv-font-weight": cv.design.bodyFontWeight, "--cv-line-height": cv.design.lineHeight, "--cv-letter-spacing": `${cv.design.letterSpacing}px`, "--cv-page-margin": `${cv.design.pageMargin}px`, "--cv-section-spacing": `${cv.design.sectionSpacing}px`, "--cv-entry-spacing": `${cv.design.entrySpacing}px`, "--cv-paragraph-spacing": `${cv.design.paragraphSpacing}px` } as React.CSSProperties}>
     {(isModern || isCreative) && sidebar}
     <div className="resume-main">
       <header className="resume-header">{(isEditorial || cv.template === "professional") && p.photo && <Avatar cv={cv} shape={isEditorial ? "circle" : "square"} />}{title}{(isEditorial || cv.template === "professional") && <Contact cv={cv} />}</header>
-      {sections}
+      {orderedMainSections}
       {isEditorial && <footer className="editorial-footer">CVMAKER BY XFLAUP <span>·</span> {p.location || (cv.language === "sk" ? "VAŠE MESTO" : "YOUR LOCATION")}</footer>}
     </div>
   </article>;
