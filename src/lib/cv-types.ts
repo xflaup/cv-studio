@@ -1,4 +1,7 @@
-export type Language = "en" | "sk";
+export const SUPPORTED_LANGUAGES = ["sk", "cs", "en", "de", "fr", "es", "it", "pl", "nl", "pt", "hu", "ro", "uk", "ru"] as const;
+export type Language = typeof SUPPORTED_LANGUAGES[number];
+export type ApplicationLanguage = Language;
+export const isLanguage = (value: unknown): value is Language => typeof value === "string" && (SUPPORTED_LANGUAGES as readonly string[]).includes(value);
 export type TemplateId = "modern" | "editorial" | "creative" | "professional";
 export type SectionKey = "profile" | "experience" | "education" | "skills" | "languages" | "certifications" | "awards" | "drivingLicense" | "interests";
 export type FontFamily = "noto" | "system";
@@ -96,5 +99,7 @@ export function formatBirthDate(iso: string, language: Language): string {
   const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if (m < 1 || m > 12 || d < 1 || d > days[m - 1]) return "";
-  return language === "sk" ? day + "." + month + "." + year : day + "/" + month + "/" + year;
+  if (["sk", "cs", "de", "pl", "hu", "ro", "ru", "uk"].includes(language)) return day + "." + month + "." + year;
+  if (language === "en") return day + "/" + month + "/" + year;
+  return day + "/" + month + "/" + year;
 }

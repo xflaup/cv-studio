@@ -1,4 +1,5 @@
-import { defaultDesignSettings, defaultSectionOrder, defaultVisibility, emptyCV, formatBirthDate, type CV, type DesignSettings, type Entry, type SectionKey, type Skill } from "@/lib/cv-types";
+import { defaultDesignSettings, defaultSectionOrder, defaultVisibility, emptyCV, formatBirthDate, isLanguage, type CV, type DesignSettings, type Entry, type Language, type SectionKey, type Skill } from "@/lib/cv-types";
+import { t } from "@/lib/i18n";
 
 export const DOCUMENT_STORAGE_KEY = "cvmaker-document-store-v2";
 export const LEGACY_STORAGE_KEY = "cv-studio-document";
@@ -79,7 +80,7 @@ export function normalizeCV(raw: unknown): CV {
     design: normalizeDesign(input.design),
     accent: typeof input.accent === "string" ? input.accent : emptyCV.accent,
     template: ["modern", "editorial", "creative", "professional"].includes(String(input.template)) ? input.template as CV["template"] : emptyCV.template,
-    language: input.language === "sk" ? "sk" : "en",
+    language: isLanguage(input.language) ? input.language : "en",
   };
 }
 export function createDocument(name: string, cv: CV = emptyCV): CVDocumentRecord {
@@ -106,7 +107,8 @@ export function validateStore(raw: unknown): DocumentStore | null {
   const activeId = typeof value.activeDocumentId === "string" && ids.has(value.activeDocumentId) ? value.activeDocumentId : documents[0].id;
   return createStore(documents, activeId);
 }
-export function loadDocumentStore(storage: StorageLike, language: "en" | "sk" = "en") {
+export function loadDocumentStore(storage: StorageLike, language: Language = "en") {
+  const defaultName = t(language).myCV;
   const currentRaw = storage.getItem(DOCUMENT_STORAGE_KEY);
   if (currentRaw) {
     try { const store = validateStore(JSON.parse(currentRaw)); if (store) return { store, warning: "" }; } catch { /* recover from a legacy copy if available */ }
@@ -115,7 +117,7 @@ export function loadDocumentStore(storage: StorageLike, language: "en" | "sk" = 
   if (legacyRaw) {
     try {
       const cv = normalizeCV(JSON.parse(legacyRaw));
-      const document = createDocument(cv.personal.name || (language === "sk" ? "Môj životopis" : "My CV"), cv);
+      const document = createDocument(cv.personal.name || defaultName, cv);
       const store = createStore([document]);
       const serialized = JSON.stringify(store);
       storage.setItem(DOCUMENT_STORAGE_KEY, serialized);
@@ -125,10 +127,10 @@ export function loadDocumentStore(storage: StorageLike, language: "en" | "sk" = 
       return { store: verified, warning: "" };
     } catch {
       const cv = (() => { try { return normalizeCV(JSON.parse(legacyRaw)); } catch { return emptyCV; } })();
-      return { store: createStore([createDocument(cv.personal.name || (language === "sk" ? "Môj životopis" : "My CV"), cv)]), warning: "storageError" };
+      return { store: createStore([createDocument(cv.personal.name || defaultName, cv)]), warning: "storageError" };
     }
   }
-  const store = createStore([createDocument(language === "sk" ? "Môj životopis" : "My CV")]);
+  const store = createStore([createDocument(defaultName, { ...emptyCV, language })]);
   try { storage.setItem(DOCUMENT_STORAGE_KEY, JSON.stringify(store)); return { store, warning: "" }; }
   catch { return { store, warning: "storageError" }; }
 }

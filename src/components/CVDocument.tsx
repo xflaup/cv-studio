@@ -10,6 +10,10 @@ Font.register({ family: "NotoLatin", src: "/fonts/noto-sans-latin-400-normal.wof
 Font.register({ family: "NotoLatinExt", src: "/fonts/noto-sans-latin-ext-400-normal.woff" });
 Font.register({ family: "NotoLatinBold", src: "/fonts/noto-sans-latin-700-normal.woff" });
 Font.register({ family: "NotoLatinExtBold", src: "/fonts/noto-sans-latin-ext-700-normal.woff" });
+Font.register({ family: "NotoCyrillic", src: "/fonts/noto-sans-cyrillic-400-normal.woff" });
+Font.register({ family: "NotoCyrillicBold", src: "/fonts/noto-sans-cyrillic-700-normal.woff" });
+Font.register({ family: "NotoCyrillicExt", src: "/fonts/noto-sans-cyrillic-ext-400-normal.woff" });
+Font.register({ family: "NotoCyrillicExtBold", src: "/fonts/noto-sans-cyrillic-ext-700-normal.woff" });
 
 function hyphenateLongToken(word: string, fallback: (word: string) => string[]) {
   if (word.length <= 28) return [{ string: word, hyphen: null }];
@@ -57,7 +61,10 @@ function PdfText({ value, style, bold = false, body = false, wrap = true }: { va
     // words don't gain artificial break points between individual letters.
     const runs: Array<{ font: string; text: string }> = [];
     for (const char of [...part]) {
-      const font = /[\u0100-\u017f]/.test(char) ? (useBold ? "NotoLatinExtBold" : "NotoLatinExt") : selectedFont;
+      const codePoint = char.codePointAt(0) ?? 0;
+      const font = codePoint >= 0x0400 && codePoint <= 0x052f ? (useBold ? "NotoCyrillicBold" : "NotoCyrillic")
+        : (codePoint >= 0x1c80 && codePoint <= 0x1c8f) || (codePoint >= 0x2de0 && codePoint <= 0x2dff) || (codePoint >= 0xa640 && codePoint <= 0xa69f) ? (useBold ? "NotoCyrillicExtBold" : "NotoCyrillicExt")
+          : (codePoint >= 0x0100 && codePoint <= 0x024f) || (codePoint >= 0x1e00 && codePoint <= 0x1eff) ? (useBold ? "NotoLatinExtBold" : "NotoLatinExt") : selectedFont;
       const previous = runs[runs.length - 1];
       if (previous?.font === font) previous.text += char;
       else runs.push({ font, text: char });
@@ -141,7 +148,7 @@ export default function CVDocument({ cv, mode = "digital" }: { cv: CV; mode?: "d
         {!!x.url && <PdfText value={x.url} style={s.body} body />}
       </View>
     ))}</CvSection>;
-    if (key === "awards" && cv.awards.some(x => x.name || x.organizer)) return <CvSection title={c.awards} styles={s}>{cv.awards.filter(x => x.name || x.organizer).map((x, i) => (
+    if (key === "awards" && cv.awards.some(x => x.name || x.organizer)) return <CvSection title={c.awardsDoc} styles={s}>{cv.awards.filter(x => x.name || x.organizer).map((x, i) => (
       <View style={s.item} minPresenceAhead={20} wrap={[x.name, x.organizer, x.location, x.result, x.description].reduce((length, value) => length + (value || "").length, 0) < 430} key={x.id || i}>
         <View wrap={false} minPresenceAhead={18}>
           <PdfText value={x.name || ""} style={s.itemTitle} bold />
@@ -156,14 +163,14 @@ export default function CVDocument({ cv, mode = "digital" }: { cv: CV; mode?: "d
     return null;
   };
   const orderedContent = (sidebar: boolean) => cv.sectionOrder.filter(key => sidebar ? !moveSidebarSectionsToMain && (key === "skills" || key === "languages") : !sidebarTemplate || moveSidebarSectionsToMain || (key !== "skills" && key !== "languages")).map(key => <View key={key}>{renderSection(key, sidebar && !moveSidebarSectionsToMain)}</View>);
-  const heading = <><PdfText value={c.pdfDocument.toUpperCase()} style={s.eyebrow} /><PdfText value={cv.personal.name || (cv.language === "sk" ? "Vaše meno" : "Your name")} style={s.name} bold /></>;
+  const heading = <><PdfText value={c.pdfDocument.toUpperCase()} style={s.eyebrow} /><PdfText value={cv.personal.name || c.pdfNamePlaceholder} style={s.name} bold /></>;
   const modern = cv.template === "modern", creative = cv.template === "creative", editorial = cv.template === "editorial";
-  return <Document title={(cv.personal.name || c.pdfDocument) + " — " + c.pdfDocument} author="xflaup">
+  return <Document title={(cv.personal.name || c.pdfDocument) + " — " + c.pdfDocument} author="xflaup" language={cv.language}>
     <Page size="A4" style={s.page} wrap>
       {sidebarTemplate && <View fixed render={({ pageNumber }) => pageNumber === 1 ? <View style={modern ? s.modernBackdrop : s.creativeBackdrop} /> : null} />}
       {modern && <View style={s.row}><View style={s.side}><Side cv={cv} styles={s} showSections={!moveSidebarSectionsToMain} /></View><View style={s.main}>{heading}{orderedContent(false)}</View></View>}
       {creative && <View style={s.row}><View style={s.creativeSide}><Side cv={cv} styles={s} light={creative && !printMode} showSections={!moveSidebarSectionsToMain} /></View><View style={s.creativeMain}><PdfText value={"01 / " + c.personal.toUpperCase()} style={s.eyebrow} />{heading}{orderedContent(false)}</View></View>}
-      {editorial && <View style={s.full}><PdfText value={c.pdfDocument.toUpperCase() + " · " + (cv.personal.location || (cv.language === "sk" ? "OSOBNÝ PROFIL" : "PROFILE"))} style={s.eyebrow} /><PdfText value={cv.personal.name || (cv.language === "sk" ? "Vaše meno" : "Your name")} style={s.nameEditorial} />{cv.personal.photo && <Image src={cv.personal.photo} style={s.avatar} />}<View style={s.rule} /><Contact cv={cv} styles={s} />{orderedContent(false)}</View>}
+      {editorial && <View style={s.full}><PdfText value={c.pdfDocument.toUpperCase() + " · " + (cv.personal.location || c.about.toUpperCase())} style={s.eyebrow} /><PdfText value={cv.personal.name || c.pdfNamePlaceholder} style={s.nameEditorial} />{cv.personal.photo && <Image src={cv.personal.photo} style={s.avatar} />}<View style={s.rule} /><Contact cv={cv} styles={s} />{orderedContent(false)}</View>}
       {cv.template === "professional" && <View style={s.full}>{heading}{cv.personal.photo && <Image src={cv.personal.photo} style={s.avatarSquare} />}<Contact cv={cv} styles={s} /><View style={s.rule} />{orderedContent(false)}</View>}
       {printMode && <Text fixed style={s.pageNumber} render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`} />}
     </Page>

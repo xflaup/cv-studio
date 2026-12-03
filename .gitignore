@@ -33,6 +33,35 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# CVMAKER exports and user-provided documents (keep source assets and fixtures tracked)
+*.cvmaker.json
+*-CV-digital.pdf
+*-CV-print.pdf
+CV-digital.pdf
+CV-print.pdf
+*-CV.doc
+*-CV.docx
+*-CV.odt
+*-CV.rtf
+*-resume.doc
+*-resume.docx
+*-resume.odt
+*-resume.rtf
+*-profile-photo.*
+*-personal-photo.*
+profile-photo.*
+personal-photo.*
+
+# Local user data and backups
+/.cvmaker-data/
+/.cvmaker-backups/
+/cvmaker-data/
+/cvmaker-backups/
+/user-data/
+/personal-data/
+/cv-exports/
+/resume-exports/
+
 # vercel
 .vercel
 

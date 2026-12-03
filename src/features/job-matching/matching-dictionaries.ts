@@ -1,0 +1,63 @@
+import type { RequirementGroupId } from "./job-matching-types";
+
+export type DictionaryEntry = { canonical: string; aliases: string[]; group: RequirementGroupId; related?: string[] };
+export const REQUIREMENT_DICTIONARY: DictionaryEntry[] = [
+  { canonical: "JavaScript", aliases: ["JS", "ECMAScript"], group: "technical", related: ["TypeScript"] },
+  { canonical: "TypeScript", aliases: ["TS"], group: "technical", related: ["JavaScript"] },
+  { canonical: "Java", aliases: [], group: "technical" },
+  { canonical: "C++", aliases: ["C plus plus"], group: "technical" },
+  { canonical: "C#", aliases: ["C sharp"], group: "technical" },
+  { canonical: "Python", aliases: ["Py"], group: "technical" },
+  { canonical: "SQL", aliases: ["Structured Query Language"], group: "technical" },
+  { canonical: "PostgreSQL", aliases: ["Postgres", "Postgre SQL"], group: "technical" },
+  { canonical: "MySQL", aliases: ["My SQL"], group: "technical" },
+  { canonical: "React", aliases: ["ReactJS", "React.js"], group: "technical" },
+  { canonical: "Next.js", aliases: ["Next JS"], group: "technical" },
+  { canonical: "Node.js", aliases: ["Node", "NodeJS"], group: "technical" },
+  { canonical: "HTML", aliases: ["HTML5"], group: "technical" },
+  { canonical: "CSS", aliases: ["CSS3"], group: "technical" },
+  { canonical: "REST API", aliases: ["REST APIs", "RESTful API"], group: "technical" },
+  { canonical: "Git", aliases: [], group: "technical" },
+  { canonical: "Docker", aliases: [], group: "technical" },
+  { canonical: "Kubernetes", aliases: ["K8s"], group: "technical" },
+  { canonical: "Linux", aliases: [], group: "technical" },
+  { canonical: "AWS", aliases: ["Amazon Web Services"], group: "technical" },
+  { canonical: "Azure", aliases: ["Microsoft Azure"], group: "technical" },
+  { canonical: "Cisco", aliases: [], group: "technical" },
+  { canonical: "Networking", aliases: ["computer networks"], group: "technical" },
+  { canonical: "Continuous Integration / Continuous Deployment", aliases: ["CI/CD", "continuous integration", "continuous deployment"], group: "technical" },
+  { canonical: "communication", aliases: ["communication skills", "komunikácia", "komunikačné schopnosti"], group: "softSkills" },
+  { canonical: "teamwork", aliases: ["team work", "team player", "tímová práca", "práca v tíme"], group: "softSkills" },
+  { canonical: "problem solving", aliases: ["problem-solving", "riešenie problémov"], group: "softSkills" },
+  { canonical: "independence", aliases: ["independent", "samostatnosť", "samostatne"], group: "softSkills" },
+  { canonical: "time management", aliases: ["time-management", "time planning", "time planning skills", "organizácia času"], group: "softSkills" },
+  { canonical: "leadership", aliases: ["team leadership", "vedenie tímu"], group: "experience" },
+  { canonical: "project management", aliases: ["project lead", "riadenie projektov"], group: "experience" },
+  { canonical: "project experience", aliases: ["projects", "project work", "skúsenosti s projektmi"], group: "experience" },
+  { canonical: "industry experience", aliases: ["industry background", "domain experience", "skúsenosti v odvetví"], group: "experience" },
+  { canonical: "software engineering", aliases: ["software engineer", "software developer", "programátor", "vývojár softvéru"], group: "experience" },
+  { canonical: "product design", aliases: ["product designer", "produktový dizajn"], group: "experience" },
+  { canonical: "finance", aliases: ["financial services", "financie", "finančný sektor"], group: "experience" },
+  { canonical: "healthcare", aliases: ["health care", "zdravotníctvo"], group: "experience" },
+  { canonical: "marketing", aliases: ["marketing experience", "marketingové skúsenosti"], group: "experience" },
+  { canonical: "sales", aliases: ["predaj", "obchodné skúsenosti"], group: "experience" },
+  { canonical: "English", aliases: ["angličtina", "anglický jazyk"], group: "languages" },
+  { canonical: "Slovak", aliases: ["slovenčina", "slovenský jazyk"], group: "languages" },
+  { canonical: "German", aliases: ["nemčina", "nemecký jazyk"], group: "languages" },
+  { canonical: "French", aliases: ["francúzština", "francúzsky jazyk"], group: "languages" },
+  { canonical: "Spanish", aliases: ["španielčina", "španielsky jazyk"], group: "languages" },
+  { canonical: "Czech", aliases: ["čeština", "český jazyk"], group: "languages" },
+  { canonical: "Bachelor's degree", aliases: ["bachelor degree", "bachelor's", "bachelor's degree", "bakalárske vzdelanie", "bakalársky titul"], group: "education" },
+  { canonical: "Master's degree", aliases: ["master degree", "master's", "master's degree", "magisterské vzdelanie", "magisterský titul"], group: "education" },
+  { canonical: "PhD", aliases: ["doctorate", "doctoral degree", "doktorandské vzdelanie"], group: "education" },
+  { canonical: "degree in computer science", aliases: ["computer science degree", "informatika", "vysokoškolské vzdelanie v informatike"], group: "education" },
+  { canonical: "certification", aliases: ["certificate", "certifikácia", "certifikát"], group: "education" },
+];
+
+export const IMPORTANCE_INDICATORS = {
+  required: ["must have", "must", "required", "essential", "minimum", "mandatory", "need to", "požadujeme", "podmienkou", "nutnosť", "povinné", "musí", "nevyhnutné"],
+  preferred: ["nice to have", "advantage", "preferred", "bonus", "a plus", "desirable", "výhodou", "vítané", "poteší", "výhodou je"],
+} as const;
+
+export const REQUIREMENT_GROUPS: RequirementGroupId[] = ["technical", "experience", "education", "languages", "softSkills", "other"];
+export const MAX_JOB_DESCRIPTION_LENGTH = 30_000;
