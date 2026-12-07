@@ -3,13 +3,66 @@ import { t } from "@/lib/i18n";
 
 export const DOCUMENT_STORAGE_KEY = "cvmaker-document-store-v2";
 export const LEGACY_STORAGE_KEY = "cv-studio-document";
+export const MAX_IMPORT_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_IMPORTED_DOCUMENTS = 100;
+export const MAX_ENTRIES_PER_SECTION = 100;
+export const MAX_TOTAL_ENTRIES = 500;
+export const MAX_IMPORT_FIELD_LENGTH = 20_000;
+export const MAX_IMPORT_TEXT_LENGTH = 100_000;
+export const MAX_PROFILE_PHOTO_CHARS = 4_200_000;
 export type CVDocumentRecord = { id: string; name: string; createdAt: string; updatedAt: string; cv: CV };
 export type DocumentStore = { version: 2; activeDocumentId: string; documents: CVDocumentRecord[] };
 export type DocumentExport = { format: "cvmaker-document"; formatVersion: 2; exportedAt: string; document: { name: string; createdAt: string; updatedAt: string }; cv: CV };
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+export type StorageLoadResult =
+  | { status: "ready"; store: DocumentStore; rawCurrent: string | null }
+  | { status: "corrupt" | "unsupported" | "legacy-corrupt"; store: null; rawCurrent: string | null; rawLegacy: string | null }
+  | { status: "unavailable"; store: DocumentStore; rawCurrent: null; rawLegacy: null }
+  | { status: "migration-failed"; store: DocumentStore; rawCurrent: string | null; rawLegacy: string };
+
+export class StorageConflictError extends Error {
+  constructor(readonly actualRaw: string | null) { super("The stored document changed in another tab."); this.name = "StorageConflictError"; }
+}
+export type ImportErrorCode = "invalid" | "newer" | "too-large" | "too-many-documents" | "too-many-entries" | "field-too-long" | "photo-too-large" | "photo-invalid" | "too-complex";
+export class DocumentImportError extends Error {
+  constructor(readonly code: ImportErrorCode) { super(code); this.name = "DocumentImportError"; }
+}
+export function assertImportFileSize(bytes: number): void {
+  if (!Number.isFinite(bytes) || bytes < 0 || bytes > MAX_IMPORT_FILE_BYTES) throw new DocumentImportError("too-large");
+}
+export function assertImportCapacity(documentCount: number): void {
+  if (!Number.isInteger(documentCount) || documentCount >= MAX_IMPORTED_DOCUMENTS) throw new DocumentImportError("too-many-documents");
+}
+
 const id = () => globalThis.crypto?.randomUUID?.() ?? `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const validDate = (value: unknown) => typeof value === "string" && Boolean(formatBirthDate(value, "en"));
+function isStoredCVShape(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  const personal = value.personal;
+  if (!isRecord(personal)) return false;
+  const personalFields = ["name", "email", "phone", "location", "linkedin", "website", "photo", "dateOfBirth"];
+  if (personalFields.some(key => personal[key] !== undefined && typeof personal[key] !== "string")) return false;
+  if (value.profile !== undefined && typeof value.profile !== "string") return false;
+  const sections = ["experience", "education", "skills", "languages", "certifications", "awards", "interests"];
+  const fields: Record<string, string[]> = {
+    experience: ["company", "position", "location", "start", "end", "description", "achievements"], education: ["institution", "degree", "location", "start", "end", "description"],
+    skills: ["name", "category", "level"], languages: ["language", "level"], certifications: ["name", "issuer", "location", "date", "url", "idNumber"],
+    awards: ["name", "organizer", "location", "result", "year", "description"], interests: ["name"],
+  };
+  for (const section of sections) {
+    const sectionValue = value[section];
+    if (sectionValue === undefined) continue;
+    if (section === "skills" && isRecord(sectionValue)) {
+      if ([sectionValue.technical, sectionValue.soft].some(item => item !== undefined && typeof item !== "string")) return false;
+      continue;
+    }
+    if (!Array.isArray(sectionValue) || sectionValue.some(item => !isRecord(item) || fields[section].some(key => item[key] !== undefined && typeof item[key] !== "string"))) return false;
+  }
+  if (value.drivingLicense !== undefined && (!Array.isArray(value.drivingLicense) || value.drivingLicense.some(item => typeof item !== "string"))) return false;
+  return true;
+}
 function bounded(value: unknown, fallback: number, min: number, max: number) {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 }
@@ -91,15 +144,15 @@ export function createStore(documents: CVDocumentRecord[], activeDocumentId = do
   return { version: 2, activeDocumentId: activeDocumentId || "", documents };
 }
 export function validateStore(raw: unknown): DocumentStore | null {
-  if (!raw || typeof raw !== "object") return null;
+  if (!isRecord(raw)) return null;
   const value = raw as Record<string, unknown>;
   if (value.version !== 2 || !Array.isArray(value.documents) || value.documents.length === 0) return null;
   const documents: CVDocumentRecord[] = [];
   const ids = new Set<string>();
   for (const item of value.documents) {
-    if (!item || typeof item !== "object") return null;
+    if (!isRecord(item)) return null;
     const doc = item as Record<string, unknown>;
-    if (typeof doc.id !== "string" || !doc.id || ids.has(doc.id) || typeof doc.name !== "string" || !doc.cv || typeof doc.cv !== "object") return null;
+    if (typeof doc.id !== "string" || !doc.id || ids.has(doc.id) || typeof doc.name !== "string" || !isStoredCVShape(doc.cv)) return null;
     ids.add(doc.id);
     const now = new Date().toISOString();
     documents.push({ id: doc.id, name: doc.name.slice(0, 80) || "Untitled CV", createdAt: typeof doc.createdAt === "string" ? doc.createdAt : now, updatedAt: typeof doc.updatedAt === "string" ? doc.updatedAt : now, cv: normalizeCV(doc.cv) });
@@ -107,49 +160,159 @@ export function validateStore(raw: unknown): DocumentStore | null {
   const activeId = typeof value.activeDocumentId === "string" && ids.has(value.activeDocumentId) ? value.activeDocumentId : documents[0].id;
   return createStore(documents, activeId);
 }
-export function loadDocumentStore(storage: StorageLike, language: Language = "en") {
+export function parseStoredDocumentStore(raw: string | null): DocumentStore | null {
+  if (raw === null) return null;
+  try { return validateStore(JSON.parse(raw)); } catch { return null; }
+}
+export function isDocumentStorageChange(key: string | null, newValue: string | null, lastPersistedRaw: string | null): boolean {
+  return (key === null || key === DOCUMENT_STORAGE_KEY) && newValue !== lastPersistedRaw;
+}
+export function loadDocumentStore(storage: StorageLike, language: Language = "en"): StorageLoadResult {
   const defaultName = t(language).myCV;
-  const currentRaw = storage.getItem(DOCUMENT_STORAGE_KEY);
-  if (currentRaw) {
-    try { const store = validateStore(JSON.parse(currentRaw)); if (store) return { store, warning: "" }; } catch { /* recover from a legacy copy if available */ }
+  let currentRaw: string | null;
+  try { currentRaw = storage.getItem(DOCUMENT_STORAGE_KEY); }
+  catch { return { status: "unavailable", store: createStore([createDocument(defaultName, { ...emptyCV, language })]), rawCurrent: null, rawLegacy: null }; }
+  if (currentRaw !== null) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(currentRaw); } catch {
+      let rawLegacy: string | null = null; try { rawLegacy = storage.getItem(LEGACY_STORAGE_KEY); } catch { /* the current raw value remains available for export */ }
+      return { status: "corrupt", store: null, rawCurrent: currentRaw, rawLegacy };
+    }
+    const version = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).version : undefined;
+    if (typeof version === "number" && version !== 2) {
+      let rawLegacy: string | null = null; try { rawLegacy = storage.getItem(LEGACY_STORAGE_KEY); } catch { /* best effort recovery source */ }
+      return { status: "unsupported", store: null, rawCurrent: currentRaw, rawLegacy };
+    }
+    const store = validateStore(parsed);
+    if (store) return { status: "ready", store, rawCurrent: currentRaw };
+    let rawLegacy: string | null = null; try { rawLegacy = storage.getItem(LEGACY_STORAGE_KEY); } catch { /* best effort recovery source */ }
+    return { status: "corrupt", store: null, rawCurrent: currentRaw, rawLegacy };
   }
-  const legacyRaw = storage.getItem(LEGACY_STORAGE_KEY);
+  let legacyRaw: string | null;
+  try { legacyRaw = storage.getItem(LEGACY_STORAGE_KEY); }
+  catch { return { status: "unavailable", store: createStore([createDocument(defaultName, { ...emptyCV, language })]), rawCurrent: null, rawLegacy: null }; }
   if (legacyRaw) {
+    let cv: CV;
     try {
-      const cv = normalizeCV(JSON.parse(legacyRaw));
-      const document = createDocument(cv.personal.name || defaultName, cv);
-      const store = createStore([document]);
-      const serialized = JSON.stringify(store);
-      storage.setItem(DOCUMENT_STORAGE_KEY, serialized);
-      const verified = validateStore(JSON.parse(storage.getItem(DOCUMENT_STORAGE_KEY) || "null"));
+      const parsedLegacy: unknown = JSON.parse(legacyRaw);
+      if (!isStoredCVShape(parsedLegacy)) throw new Error("legacy-corrupt");
+      cv = normalizeCV(parsedLegacy);
+    } catch { return { status: "legacy-corrupt", store: null, rawCurrent: null, rawLegacy: legacyRaw }; }
+    const store = createStore([createDocument(cv.personal.name || defaultName, cv)]);
+    try {
+      const savedRaw = saveDocumentStore(storage, store, null);
+      const verified = validateStore(JSON.parse(savedRaw));
       if (!verified || verified.documents[0].cv.personal.email !== cv.personal.email) throw new Error("Storage verification failed");
-      storage.removeItem(LEGACY_STORAGE_KEY);
-      return { store: verified, warning: "" };
+      try { storage.removeItem(LEGACY_STORAGE_KEY); } catch { /* keep the verified current copy and legacy backup */ }
+      return { status: "ready", store: verified, rawCurrent: savedRaw };
     } catch {
-      const cv = (() => { try { return normalizeCV(JSON.parse(legacyRaw)); } catch { return emptyCV; } })();
-      return { store: createStore([createDocument(cv.personal.name || defaultName, cv)]), warning: "storageError" };
+      let rawCurrentAfterFailure: string | null = null; try { rawCurrentAfterFailure = storage.getItem(DOCUMENT_STORAGE_KEY); } catch { /* preserve migration source in memory */ }
+      return { status: "migration-failed", store, rawCurrent: rawCurrentAfterFailure, rawLegacy: legacyRaw };
     }
   }
   const store = createStore([createDocument(defaultName, { ...emptyCV, language })]);
-  try { storage.setItem(DOCUMENT_STORAGE_KEY, JSON.stringify(store)); return { store, warning: "" }; }
-  catch { return { store, warning: "storageError" }; }
+  return { status: "ready", store, rawCurrent: null };
 }
-export function saveDocumentStore(storage: StorageLike, store: DocumentStore) {
-  storage.setItem(DOCUMENT_STORAGE_KEY, JSON.stringify(store));
+export function saveDocumentStore(storage: StorageLike, store: DocumentStore, expectedRaw: string | null): string {
+  const actualRaw = storage.getItem(DOCUMENT_STORAGE_KEY);
+  if (actualRaw !== expectedRaw) throw new StorageConflictError(actualRaw);
+  const serialized = JSON.stringify(store);
+  storage.setItem(DOCUMENT_STORAGE_KEY, serialized);
+  const verifiedRaw = storage.getItem(DOCUMENT_STORAGE_KEY);
+  if (verifiedRaw !== serialized) throw new StorageConflictError(verifiedRaw);
+  return serialized;
 }
 export function makeDocumentExport(document: CVDocumentRecord): DocumentExport {
   return { format: "cvmaker-document", formatVersion: 2, exportedAt: new Date().toISOString(), document: { name: document.name, createdAt: document.createdAt, updatedAt: document.updatedAt }, cv: normalizeCV(document.cv) };
 }
 export function parseDocumentExport(raw: unknown): Omit<CVDocumentRecord, "id"> {
-  if (!raw || typeof raw !== "object") throw new Error("invalid");
+  if (!isRecord(raw)) throw new DocumentImportError("invalid");
   const value = raw as Record<string, unknown>;
-  if (value.format !== "cvmaker-document" || typeof value.formatVersion !== "number") throw new Error("invalid");
-  if (value.formatVersion > 2) throw new Error("newer");
-  if ((value.formatVersion !== 1 && value.formatVersion !== 2) || !value.document || typeof value.document !== "object" || !value.cv || typeof value.cv !== "object") throw new Error("invalid");
+  if (value.format !== "cvmaker-document" || typeof value.formatVersion !== "number") throw new DocumentImportError("invalid");
+  if (value.formatVersion > 2) throw new DocumentImportError("newer");
+  if ((value.formatVersion !== 1 && value.formatVersion !== 2) || !isRecord(value.document) || !isRecord(value.cv) || !isRecord(value.cv.personal)) throw new DocumentImportError("invalid");
+  validateImportedCV(value.cv);
   const metadata = value.document as Record<string, unknown>;
   const now = new Date().toISOString();
   const timestamp = (candidate: unknown) => typeof candidate === "string" && Number.isFinite(Date.parse(candidate)) ? candidate : now;
   return { name: typeof metadata.name === "string" ? metadata.name.trim().slice(0, 80) || "Imported CV" : "Imported CV", createdAt: timestamp(metadata.createdAt), updatedAt: timestamp(metadata.updatedAt), cv: normalizeCV(value.cv) };
+}
+
+function validateImportedCV(raw: unknown): void {
+  const cv = raw as Record<string, unknown>;
+  const sections = ["experience", "education", "skills", "languages", "certifications", "awards", "interests"];
+  if (cv.profile !== undefined && typeof cv.profile !== "string") throw new DocumentImportError("invalid");
+  if (cv.drivingLicense !== undefined && !Array.isArray(cv.drivingLicense)) throw new DocumentImportError("invalid");
+  let totalEntries = 0;
+  for (const section of sections) {
+    const value = cv[section];
+    if (value === undefined) continue;
+    if (!Array.isArray(value)) {
+      if (section === "skills" && isRecord(value)) {
+        const oldSkills = value as Record<string, unknown>;
+        if ([oldSkills.technical, oldSkills.soft].some(item => item !== undefined && typeof item !== "string")) throw new DocumentImportError("invalid");
+        continue;
+      }
+      throw new DocumentImportError("invalid");
+    }
+    if (value.length > MAX_ENTRIES_PER_SECTION) throw new DocumentImportError("too-many-entries");
+    if (value.some(item => !isRecord(item))) throw new DocumentImportError("invalid");
+    totalEntries += value.length;
+  }
+  if (totalEntries > MAX_TOTAL_ENTRIES) throw new DocumentImportError("too-complex");
+  const personal = cv.personal && typeof cv.personal === "object" ? cv.personal as Record<string, unknown> : {};
+  const photo = personal.photo;
+  if (photo !== undefined && typeof photo !== "string") throw new DocumentImportError("invalid");
+  if (personal.dateOfBirth !== undefined && typeof personal.dateOfBirth !== "string") throw new DocumentImportError("invalid");
+  if (typeof photo === "string" && photo) {
+    if (photo.length > MAX_PROFILE_PHOTO_CHARS) throw new DocumentImportError("photo-too-large");
+    if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photo)) throw new DocumentImportError("photo-invalid");
+  }
+  const textValues: string[] = [];
+  const addValues = (value: unknown, keys: string[]) => {
+    if (!isRecord(value)) return;
+    for (const key of keys) {
+      const field = value[key];
+      if (field !== undefined && typeof field !== "string") throw new DocumentImportError("invalid");
+      if (typeof field === "string") textValues.push(field);
+    }
+  };
+  addValues(personal, ["name", "email", "phone", "location", "linkedin", "website"]);
+  if (typeof personal.dateOfBirth === "string") textValues.push(personal.dateOfBirth);
+  if (typeof cv.profile === "string") textValues.push(cv.profile);
+  const sectionFields: Record<string, string[]> = {
+    experience: ["company", "position", "location", "start", "end", "description", "achievements"], education: ["institution", "degree", "location", "start", "end", "description"],
+    skills: ["name", "category", "level"], languages: ["language", "level"], certifications: ["name", "issuer", "location", "date", "url", "idNumber"],
+    awards: ["name", "organizer", "location", "result", "year", "description"], interests: ["name"],
+  };
+  for (const section of sections) {
+    const value = cv[section];
+    if (Array.isArray(value)) value.forEach(item => addValues(item, sectionFields[section]));
+  }
+  if (Array.isArray(cv.drivingLicense)) {
+    if (cv.drivingLicense.length > 12) throw new DocumentImportError("too-many-entries");
+    cv.drivingLicense.forEach(value => { if (typeof value !== "string") throw new DocumentImportError("invalid"); textValues.push(value); });
+  }
+  if (textValues.some(value => value.length > MAX_IMPORT_FIELD_LENGTH)) throw new DocumentImportError("field-too-long");
+  if (textValues.reduce((sum, value) => sum + value.length, 0) > MAX_IMPORT_TEXT_LENGTH) throw new DocumentImportError("too-complex");
+}
+
+export function parseLegacyDocument(raw: string, language: Language = "en"): DocumentStore {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("legacy-corrupt"); }
+  if (!isStoredCVShape(parsed)) throw new Error("legacy-corrupt");
+  const cv = normalizeCV(parsed);
+  return createStore([createDocument(cv.personal.name || t(language).myCV, cv)]);
+}
+
+export function recoverDocumentStore(storage: StorageLike, expectedCurrentRaw: string | null, store: DocumentStore, discardLegacy: boolean): string {
+  const actualRaw = storage.getItem(DOCUMENT_STORAGE_KEY);
+  if (actualRaw !== expectedCurrentRaw) throw new StorageConflictError(actualRaw);
+  const savedRaw = saveDocumentStore(storage, store, expectedCurrentRaw);
+  const verified = validateStore(JSON.parse(savedRaw));
+  if (!verified) throw new Error("Storage verification failed");
+  if (discardLegacy) { try { storage.removeItem(LEGACY_STORAGE_KEY); } catch { /* the verified current copy is safe; retain the legacy backup */ } }
+  return savedRaw;
 }
 export function uniqueDocumentName(name: string, documents: CVDocumentRecord[]) {
   const names = new Set(documents.map(document => document.name.toLocaleLowerCase()));

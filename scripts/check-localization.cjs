@@ -19,6 +19,7 @@ Module._resolveFilename = function (request, parent, isMain, options) {
 };
 
 const { SUPPORTED_LANGUAGES } = require(path.join(root, "src/lib/cv-types.ts"));
+const { storageCopy } = require(path.join(root, "src/lib/storage-copy.ts"));
 const { copy, localeOverrides, languageLabels, aiCopy, atsCopy, jobMatchingCopy } = require(sourcePath);
 const pdfKeys = ["pdfDocument", "contact", "about", "work", "techSkills", "languagesDoc", "educationDoc", "certificationsDoc", "awardsDoc", "drivingDoc", "interestsDoc", "native", "pdfNamePlaceholder", "skillCategories", "dateOfBirth"];
 
@@ -94,6 +95,16 @@ for (const [namespace, spec] of Object.entries(namespaces)) {
     report.namespaces[namespace][locale] = status;
     if (missing.length || empty.length || badInterpolation.length) failures = true;
   }
+}
+
+const storageKeys = Object.keys(storageCopy.en).sort();
+report.storageMessages = {};
+for (const locale of SUPPORTED_LANGUAGES) {
+  const messages = storageCopy[locale] ?? {};
+  const missing = storageKeys.filter(key => !(key in messages));
+  const empty = storageKeys.filter(key => typeof messages[key] !== "string" || !messages[key].trim());
+  report.storageMessages[locale] = { required: storageKeys.length, present: storageKeys.length - missing.length, missing, empty };
+  if (missing.length || empty.length) failures = true;
 }
 
 console.log(JSON.stringify(report, null, 2));

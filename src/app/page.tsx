@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApplicationLanguage, CV, Entry, Language, SectionKey, Skill } from "@/lib/cv-types";
 import { accentOptions, defaultDesignSettings, defaultSectionOrder, emptyCV, newEntry, newSkill, reorderSections, skillCategoryIds } from "@/lib/cv-types";
-import { createDocument, createStore, loadDocumentStore, makeDocumentExport, normalizeCV, parseDocumentExport, saveDocumentStore, uniqueDocumentName, type DocumentStore } from "@/lib/document-storage";
+import { assertImportCapacity, assertImportFileSize, createDocument, createStore, DOCUMENT_STORAGE_KEY, DocumentImportError, isDocumentStorageChange, LEGACY_STORAGE_KEY, loadDocumentStore, makeDocumentExport, normalizeCV, parseDocumentExport, parseLegacyDocument, parseStoredDocumentStore, recoverDocumentStore, saveDocumentStore, StorageConflictError, uniqueDocumentName, type DocumentStore, type StorageLoadResult } from "@/lib/document-storage";
 import { languageLabels, localeList, sectionLabelKeys, t, type TranslationKey } from "@/lib/i18n";
 import ResumePreview, { templates } from "@/components/ResumePreview";
 import Brand from "@/components/Brand";
@@ -19,10 +19,15 @@ import AISettings from "@/features/ai/settings/AISettings";
 import CVTranslator from "@/features/ai/translation/CVTranslator";
 import type { AIProviderConfig } from "@/features/ai/core/ai-types";
 import { loadApplicationLanguage, saveApplicationLanguage } from "@/lib/app-preferences";
+import { createDebouncedAutosave, type DebouncedAutosave } from "@/lib/debounced-autosave";
+import { getStorageCopy } from "@/lib/storage-copy";
 
 type FieldDef = { key: string; label: TranslationKey; placeholder?: TranslationKey; area?: boolean; wide?: boolean };
 type GroupKey = "experience" | "education" | "languages" | "certifications" | "awards" | "interests";
 type Group = { key: GroupKey; section: SectionKey; title: TranslationKey; subtitle: TranslationKey; add: TranslationKey; fields: FieldDef[] };
+type StorageStatus = "loading" | "ready" | "recovery" | "volatile" | "migration-failed" | "quota" | "conflict";
+type RecoveryData = Extract<StorageLoadResult, { status: "corrupt" | "unsupported" | "legacy-corrupt" }>;
+type StorageConflict = { raw: string | null; store: DocumentStore | null };
 const groups: Group[] = [
   { key: "experience", section: "experience", title: "experience", subtitle: "experienceHint", add: "addRole", fields: [
     { key: "company", label: "company", placeholder: "company" }, { key: "position", label: "position", placeholder: "position" }, { key: "location", label: "city", placeholder: "location" },
@@ -75,8 +80,9 @@ async function compressPhoto(file: File, labels: ReturnType<typeof t>): Promise<
 
 export default function Home() {
   const [store, setStore] = useState<DocumentStore | null>(null), [loaded, setLoaded] = useState(false);
+  const [storageStatus, setStorageStatus] = useState<StorageStatus>("loading"), [recoveryData, setRecoveryData] = useState<RecoveryData | null>(null), [storageConflict, setStorageConflict] = useState<StorageConflict | null>(null), [storageMessage, setStorageMessage] = useState("");
   const [appLanguage, setAppLanguage] = useState<ApplicationLanguage>("en");
-  const [saved, setSaved] = useState("Saved on this device"), [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
+  const [saved, setSaved] = useState(""), [storeNeedsSave, setStoreNeedsSave] = useState(false), [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
   const [view, setView] = useState<"editor" | "documents" | "ats" | "jobMatching" | "aiSettings" | "translateCV">("editor"), [docMessage, setDocMessage] = useState("");
   const [navigationMenu, setNavigationMenu] = useState<"tools" | "settings" | null>(null), [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiEnabled, setAIEnabled] = useState(false);
@@ -86,9 +92,43 @@ export default function Home() {
   const fileRef = useRef<HTMLInputElement>(null), importRef = useRef<HTMLInputElement>(null);
   const navigationRef = useRef<HTMLElement>(null), toolsTriggerRef = useRef<HTMLButtonElement>(null), settingsTriggerRef = useRef<HTMLButtonElement>(null), mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const storeRef = useRef<DocumentStore | null>(null), historyRef = useRef(new CVEditHistory());
+  const lastPersistedRawRef = useRef<string | null>(null), recoveryDataRef = useRef<RecoveryData | null>(null), conflictRef = useRef<StorageConflict | null>(null), migrationLegacyRawRef = useRef<string | null>(null);
   const activeDocument = store?.documents.find(document => document.id === store.activeDocumentId);
   const activeDocumentId = store?.activeDocumentId;
   const cv = activeDocument?.cv ?? emptyCV, labels = useMemo(() => t(appLanguage), [appLanguage]);
+  const storageLabels = useMemo(() => getStorageCopy(appLanguage), [appLanguage]);
+  const labelsRef = useRef(labels), storageStatusRef = useRef(storageStatus), appLanguageRef = useRef(appLanguage);
+  const autosaveRef = useRef<DebouncedAutosave<DocumentStore> | null>(null);
+  useEffect(() => {
+    labelsRef.current = labels; storageStatusRef.current = storageStatus; appLanguageRef.current = appLanguage;
+    recoveryDataRef.current = recoveryData; conflictRef.current = storageConflict;
+  }, [labels, storageStatus, appLanguage, recoveryData, storageConflict]);
+  useEffect(() => {
+    const writer = createDebouncedAutosave<DocumentStore>(350, snapshot => {
+      if (storageStatusRef.current !== "ready" || conflictRef.current) return;
+      try {
+        const savedRaw = saveDocumentStore(window.localStorage, snapshot, lastPersistedRawRef.current);
+        lastPersistedRawRef.current = savedRaw; setStoreNeedsSave(false); setSaved(labelsRef.current.saved);
+      } catch (error) {
+        if (error instanceof StorageConflictError) {
+          const externalStore = parseStoredDocumentStore(error.actualRaw);
+          const conflict = { raw: error.actualRaw, store: externalStore };
+          conflictRef.current = conflict; setStorageConflict(conflict); setStorageStatus("conflict"); setSaved(getStorageCopy(appLanguageRef.current).conflict);
+        } else {
+          setStorageStatus(error instanceof DOMException && error.name === "QuotaExceededError" ? "quota" : "volatile");
+          setSaved(labelsRef.current.storageError);
+        }
+      }
+    });
+    autosaveRef.current = writer;
+    return () => { writer.cancel(); autosaveRef.current = null; };
+  }, []);
+  const commitStore = (nextStore: DocumentStore) => {
+    storeRef.current = nextStore; setStore(nextStore); setStoreNeedsSave(true);
+    if (storageStatusRef.current === "ready" && !conflictRef.current) {
+      setSaved(labelsRef.current.saving); autosaveRef.current?.schedule(nextStore);
+    }
+  };
   const navigateToView = (nextView: "editor" | "documents" | "ats" | "jobMatching" | "aiSettings") => {
     setView(nextView); setNavigationMenu(null); setMobileMenuOpen(false); setExportMenuOpen(false);
     if (nextView === "editor") setActiveTab("edit");
@@ -136,11 +176,57 @@ export default function Home() {
   };
   const mainSectionKeys = cv.template === "modern" || cv.template === "creative" ? cv.sectionOrder.filter(key => key !== "skills" && key !== "languages") : cv.sectionOrder;
   const sidebarSectionKeys = cv.template === "modern" || cv.template === "creative" ? cv.sectionOrder.filter(key => key === "skills" || key === "languages") : [];
-  useEffect(() => { const timer = window.setTimeout(() => { const initialLanguage = loadApplicationLanguage(localStorage); setAppLanguage(initialLanguage); const result = loadDocumentStore(localStorage, initialLanguage); storeRef.current = result.store; setStore(result.store); if (result.warning) setSaved(t(initialLanguage).storageError); setLoaded(true); }, 0); return () => window.clearTimeout(timer); }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      let storage: Storage;
+      try { storage = window.localStorage; }
+      catch {
+        const fallback = createStore([createDocument(t("en").myCV, { ...emptyCV, language: "en" })]);
+        storeRef.current = fallback; setStore(fallback); setStorageStatus("volatile"); setSaved(getStorageCopy("en").unavailable); setLoaded(true); return;
+      }
+      let initialLanguage: ApplicationLanguage = "en";
+      try { initialLanguage = loadApplicationLanguage(storage); } catch { /* preference is optional; document access is checked below */ }
+      setAppLanguage(initialLanguage);
+      const result = loadDocumentStore(storage, initialLanguage);
+      if (result.status === "corrupt" || result.status === "unsupported" || result.status === "legacy-corrupt") {
+        recoveryDataRef.current = result; setRecoveryData(result); setStorageStatus("recovery"); setSaved(result.status === "legacy-corrupt" ? getStorageCopy(initialLanguage).legacyCorrupt : getStorageCopy(initialLanguage)[result.status]);
+      } else {
+        storeRef.current = result.store; setStore(result.store); lastPersistedRawRef.current = result.rawCurrent;
+        setStoreNeedsSave(result.rawCurrent === null && result.status === "ready");
+        setStorageStatus(result.status === "unavailable" ? "volatile" : result.status === "migration-failed" ? "migration-failed" : "ready");
+        if (result.status === "migration-failed") { migrationLegacyRawRef.current = result.rawLegacy; setSaved(getStorageCopy(initialLanguage).migrationFailed); }
+        else if (result.status === "unavailable") setSaved(getStorageCopy(initialLanguage).unavailable);
+        else setSaved(result.rawCurrent === null ? t(initialLanguage).saving : t(initialLanguage).saved);
+      }
+      setLoaded(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(() => { if (!loaded) return; try { saveApplicationLanguage(localStorage, appLanguage); } catch { /* language preference is nonessential */ } }, [appLanguage, loaded]);
   useEffect(() => { storeRef.current = store; }, [store]);
   useEffect(() => { if (activeDocumentId) setHistoryAvailability(historyRef.current.getAvailability(activeDocumentId)); else setHistoryAvailability({ undo: false, redo: false }); }, [activeDocumentId]);
-  useEffect(() => { if (!loaded || !store) return; const timer = window.setTimeout(() => { setSaved(labels.saving); try { saveDocumentStore(localStorage, store); setSaved(labels.saved); } catch { setSaved(labels.storageError); } }, 350); return () => window.clearTimeout(timer); }, [store, loaded, labels]);
+  useEffect(() => {
+    if (!loaded || !store || !storeNeedsSave || storageStatus !== "ready" || storageConflict || autosaveRef.current?.hasPending()) return;
+    autosaveRef.current?.schedule(store);
+  }, [store, storeNeedsSave, loaded, storageStatus, storageConflict]);
+  useEffect(() => {
+    const flush = () => { if (document.visibilityState === "hidden") autosaveRef.current?.flush(); };
+    const pagehide = () => autosaveRef.current?.flush();
+    document.addEventListener("visibilitychange", flush); window.addEventListener("pagehide", pagehide);
+    return () => { document.removeEventListener("visibilitychange", flush); window.removeEventListener("pagehide", pagehide); autosaveRef.current?.cancel(); };
+  }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    const onStorage = (event: StorageEvent) => {
+      if (!isDocumentStorageChange(event.key, event.newValue, lastPersistedRawRef.current)) return;
+      autosaveRef.current?.cancel();
+      const externalStore = parseStoredDocumentStore(event.newValue);
+      const conflict = { raw: event.newValue, store: externalStore };
+      conflictRef.current = conflict; setStorageConflict(conflict); setStorageStatus("conflict"); setSaved(getStorageCopy(appLanguageRef.current).conflict);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [loaded]);
   useEffect(() => { document.documentElement.lang = appLanguage; }, [appLanguage]);
   const updateCV = (updater: (current: CV) => CV, historyGroup = "") => {
     const previous = storeRef.current ?? store; if (!previous) return;
@@ -151,7 +237,7 @@ export default function Home() {
     setHistoryAvailability(historyRef.current.getAvailability(document.id));
     const updatedAt = new Date(now).toISOString();
     const nextStore = { ...previous, documents: previous.documents.map(item => item.id === document.id ? { ...item, cv: nextCV, updatedAt } : item) };
-    storeRef.current = nextStore; setStore(nextStore);
+    commitStore(nextStore);
   };
   const travelHistory = useCallback((direction: "undo" | "redo") => {
     const previous = storeRef.current; if (!previous) return;
@@ -160,7 +246,7 @@ export default function Home() {
     if (!target) return;
     setHistoryAvailability(historyRef.current.getAvailability(document.id));
     const nextStore = { ...previous, documents: previous.documents.map(item => item.id === document.id ? { ...item, cv: target, updatedAt: new Date().toISOString() } : item) };
-    storeRef.current = nextStore; setStore(nextStore);
+    commitStore(nextStore);
   }, []);
   useEffect(() => {
     if (!loaded || view !== "editor") return;
@@ -205,11 +291,11 @@ export default function Home() {
   const clear = () => { if (window.confirm(labels.resetConfirm)) updateCV(() => ({ ...emptyCV, language: cv.language })); };
   const updateCVLanguage = (language: Language) => updateCV(prev => ({ ...prev, language }));
   const saveTranslatedDocument = (translatedCV: CV) => {
-    if (!store) return;
+    const current = storeRef.current; if (!current) return;
     const sourceName = activeDocument?.name || labels.myCV;
-    const name = uniqueDocumentName(`${sourceName} — ${languageLabels[translatedCV.language].native}`, store.documents);
+    const name = uniqueDocumentName(`${sourceName} — ${languageLabels[translatedCV.language].native}`, current.documents);
     const document = createDocument(name, translatedCV);
-    setStore(previous => previous ? createStore([...previous.documents, document], document.id) : previous);
+    commitStore(createStore([...current.documents, document], document.id));
     setDocMessage(labels.documentCreated);
     setView("editor");
   };
@@ -217,28 +303,31 @@ export default function Home() {
     const name = window.prompt(labels.newDocumentPrompt, labels.myCV);
     if (!name?.trim()) return;
     const fresh = normalizeCV({ ...emptyCV, language: cv.language });
-    const document = createDocument(uniqueDocumentName(name.trim().slice(0, 80), store?.documents ?? []), fresh);
-    setStore(previous => createStore([...(previous?.documents ?? []), document], document.id)); setView("editor"); setDocMessage(labels.documentCreated);
+    const current = storeRef.current;
+    const document = createDocument(uniqueDocumentName(name.trim().slice(0, 80), current?.documents ?? []), fresh);
+    commitStore(createStore([...(current?.documents ?? []), document], document.id)); setView("editor"); setDocMessage(labels.documentCreated);
   };
-  const duplicateDocument = (documentId: string) => setStore(previous => {
-    if (!previous) return previous;
-    const source = previous.documents.find(item => item.id === documentId); if (!source) return previous;
+  const duplicateDocument = (documentId: string) => {
+    const previous = storeRef.current; if (!previous) return;
+    const source = previous.documents.find(item => item.id === documentId); if (!source) return;
     const name = uniqueDocumentName(labels.copyPrefix + source.name, previous.documents);
     const copy = createDocument(name, JSON.parse(JSON.stringify(source.cv)) as CV);
-    return createStore([...previous.documents, copy], previous.activeDocumentId);
-  });
+    commitStore(createStore([...previous.documents, copy], previous.activeDocumentId));
+  };
   const renameDocument = (documentId: string) => {
     const source = store?.documents.find(item => item.id === documentId); if (!source) return;
     const name = window.prompt(labels.renamePrompt, source.name)?.trim().slice(0, 80); if (!name) return;
-    setStore(previous => previous ? { ...previous, documents: previous.documents.map(item => item.id === documentId ? { ...item, name, updatedAt: new Date().toISOString() } : item) } : previous);
+    const previous = storeRef.current; if (!previous) return;
+    commitStore({ ...previous, documents: previous.documents.map(item => item.id === documentId ? { ...item, name, updatedAt: new Date().toISOString() } : item) });
   };
   const deleteDocument = (documentId: string) => {
     if (!store) return;
     const target = store.documents.find(item => item.id === documentId); if (!target || !window.confirm(labels.deleteDocumentConfirm.replace("{name}", target.name))) return;
     historyRef.current.remove(target.id);
-    if (store.documents.length === 1) { const replacement = createDocument(labels.myCV, normalizeCV({ ...emptyCV, language: cv.language })); setStore(createStore([replacement], replacement.id)); setView("editor"); setHistoryAvailability({ undo: false, redo: false }); return; }
-    const documents = store.documents.filter(item => item.id !== documentId);
-    setStore(createStore(documents, store.activeDocumentId === documentId ? documents[0].id : store.activeDocumentId));
+    const previous = storeRef.current ?? store;
+    if (previous.documents.length === 1) { const replacement = createDocument(labels.myCV, normalizeCV({ ...emptyCV, language: cv.language })); commitStore(createStore([replacement], replacement.id)); setView("editor"); setHistoryAvailability({ undo: false, redo: false }); return; }
+    const documents = previous.documents.filter(item => item.id !== documentId);
+    commitStore(createStore(documents, previous.activeDocumentId === documentId ? documents[0].id : previous.activeDocumentId));
   };
   const exportJSON = (documentId: string) => {
     const document = store?.documents.find(item => item.id === documentId); if (!document) return;
@@ -246,16 +335,97 @@ export default function Home() {
     const url = URL.createObjectURL(blob), link = window.document.createElement("a");
     link.href = url; link.download = `${document.name.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "CV"}.cvmaker.json`; link.click(); URL.revokeObjectURL(url);
   };
-  const importJSON = async (file?: File) => {
-    if (!file || !store) return;
+  const downloadRecoveryData = (data: { rawCurrent: string | null; rawLegacy: string | null } | null = recoveryData, filename = "cvmaker-recovery.json") => {
+    if (!data) return;
+    const blob = new Blob([JSON.stringify({ format: "cvmaker-recovery", exportedAt: new Date().toISOString(), currentStore: data.rawCurrent, legacyCV: data.rawLegacy }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob), link = window.document.createElement("a"); link.href = url; link.download = filename; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const installRecoveredStore = (nextStore: DocumentStore, rawCurrent: string) => {
+    lastPersistedRawRef.current = rawCurrent; storeRef.current = nextStore; setStore(nextStore); setStoreNeedsSave(false); setRecoveryData(null); recoveryDataRef.current = null;
+    conflictRef.current = null; setStorageConflict(null); setStorageStatus("ready"); setStorageMessage(""); setSaved(labels.saved);
+  };
+  const recoverLegacyData = () => {
+    const recovery = recoveryDataRef.current;
+    if (!recovery?.rawLegacy || !window.confirm(getStorageCopy(appLanguage).confirmLegacy)) return;
     try {
-      if (file.size > 8 * 1024 * 1024) throw new Error("size");
+      const storage = window.localStorage;
+      const restored = parseLegacyDocument(recovery.rawLegacy, appLanguage);
+      const rawCurrent = recoverDocumentStore(storage, recovery.rawCurrent, restored, true);
+      installRecoveredStore(restored, rawCurrent);
+    } catch (error) {
+      if (error instanceof StorageConflictError) {
+        const conflict = { raw: error.actualRaw, store: parseStoredDocumentStore(error.actualRaw) };
+        conflictRef.current = conflict; setStorageConflict(conflict); setStorageStatus("conflict");
+      } else setStorageMessage(error instanceof Error && error.message === "legacy-corrupt" ? getStorageCopy(appLanguage).legacyCorrupt : getStorageCopy(appLanguage).unavailable);
+    }
+  };
+  const startFreshAfterRecovery = () => {
+    const recovery = recoveryDataRef.current;
+    if (!recovery || !window.confirm(getStorageCopy(appLanguage).confirmFresh)) return;
+    try {
+      const fresh = createStore([createDocument(labels.myCV, normalizeCV({ ...emptyCV, language: cv.language || appLanguage }))]);
+      const rawCurrent = recoverDocumentStore(window.localStorage, recovery.rawCurrent, fresh, Boolean(recovery.rawLegacy));
+      installRecoveredStore(fresh, rawCurrent);
+    } catch (error) {
+      if (error instanceof StorageConflictError) {
+        const conflict = { raw: error.actualRaw, store: parseStoredDocumentStore(error.actualRaw) };
+        conflictRef.current = conflict; setStorageConflict(conflict); setStorageStatus("conflict");
+      } else setStorageMessage(getStorageCopy(appLanguage).unavailable);
+    }
+  };
+  const retryPersistence = () => {
+    const current = storeRef.current;
+    if (!current) return;
+    try {
+      const storage = window.localStorage, actual = storage.getItem(DOCUMENT_STORAGE_KEY);
+      if (actual !== lastPersistedRawRef.current) {
+        const external = parseStoredDocumentStore(actual);
+        const conflict = { raw: actual, store: external }; conflictRef.current = conflict; setStorageConflict(conflict); setStorageStatus("conflict"); return;
+      }
+      const savedRaw = saveDocumentStore(storage, current, actual);
+      if (migrationLegacyRawRef.current) { storage.removeItem(LEGACY_STORAGE_KEY); migrationLegacyRawRef.current = null; }
+      lastPersistedRawRef.current = savedRaw; setStoreNeedsSave(false); setStorageStatus("ready"); setSaved(labels.saved); setStorageMessage("");
+    } catch (error) {
+      if (error instanceof StorageConflictError) {
+        const external = parseStoredDocumentStore(error.actualRaw);
+        const conflict = { raw: error.actualRaw, store: external }; conflictRef.current = conflict; setStorageConflict(conflict); setStorageStatus("conflict");
+      } else { setStorageStatus(error instanceof DOMException && error.name === "QuotaExceededError" ? "quota" : "volatile"); setSaved(labels.storageError); }
+    }
+  };
+  const loadExternalVersion = () => {
+    if (!storageConflict?.store || !window.confirm(getStorageCopy(appLanguage).confirmReload)) return;
+    storeRef.current = storageConflict.store; lastPersistedRawRef.current = storageConflict.raw; setStore(storageConflict.store); setStoreNeedsSave(false);
+    conflictRef.current = null; setStorageConflict(null); setStorageStatus("ready"); setSaved(labels.saved); setStorageMessage("");
+  };
+  const keepLocalVersion = () => {
+    if (!store || !storageConflict || !window.confirm(getStorageCopy(appLanguage).confirmOverwrite)) return;
+    try {
+      const savedRaw = saveDocumentStore(window.localStorage, store, storageConflict.raw);
+      lastPersistedRawRef.current = savedRaw; setStoreNeedsSave(false); conflictRef.current = null; setStorageConflict(null); setStorageStatus("ready"); setSaved(labels.saved); setStorageMessage("");
+    } catch (error) {
+      if (error instanceof StorageConflictError) {
+        const external = parseStoredDocumentStore(error.actualRaw);
+        const conflict = { raw: error.actualRaw, store: external }; conflictRef.current = conflict; setStorageConflict(conflict);
+      } else setStorageMessage(getStorageCopy(appLanguage).unavailable);
+    }
+  };
+  const importJSON = async (file?: File) => {
+    const current = storeRef.current;
+    if (!file || !current) return;
+    try {
+      assertImportFileSize(file.size);
+      assertImportCapacity(current.documents.length);
       const record = parseDocumentExport(JSON.parse(await file.text()));
-      if (record.cv.personal.photo.length > 4_200_000) throw new Error("photo");
-      const document = { ...record, id: crypto.randomUUID(), name: uniqueDocumentName(record.name, store.documents) };
-      setStore(previous => previous ? createStore([...previous.documents, document], document.id) : previous);
+      const currentAfterRead = storeRef.current ?? current;
+      assertImportCapacity(currentAfterRead.documents.length);
+      const document = { ...record, id: crypto.randomUUID(), name: uniqueDocumentName(record.name, currentAfterRead.documents) };
+      commitStore(createStore([...currentAfterRead.documents, document], document.id));
       setView("editor"); setDocMessage(labels.importSuccess);
-    } catch (error) { setDocMessage(error instanceof Error && error.message === "newer" ? labels.importNewerError : labels.importError); }
+    } catch (error) {
+      const messages = getStorageCopy(appLanguage);
+      const code = error instanceof DocumentImportError ? error.code : "invalid";
+      setDocMessage(code === "newer" ? labels.importNewerError : code === "too-large" ? messages.importTooLarge : code === "too-many-documents" ? messages.importTooManyDocs : code === "too-many-entries" ? messages.importTooManyEntries : code === "field-too-long" ? messages.importFieldTooLong : code === "photo-too-large" ? messages.importPhotoTooLarge : code === "photo-invalid" ? messages.importPhotoInvalid : code === "too-complex" ? messages.importTooComplex : labels.importError);
+    }
     if (importRef.current) importRef.current.value = "";
   };
   const optionalSections: SectionKey[] = ["languages", "certifications", "awards", "drivingLicense", "interests"];
@@ -269,7 +439,20 @@ export default function Home() {
     <button className="add-button" type="button" onClick={() => addEntry(group)}>＋ {labels[group.add]}</button>
   </section>;
 
-  if (!loaded || !store) return <main className="app-shell" aria-busy="true" />;
+  if (!loaded) return <main className="app-shell" aria-busy="true" />;
+  if (storageStatus === "recovery" && recoveryData) return <main className="app-shell">
+    <section className="storage-recovery" aria-labelledby="storage-recovery-title">
+      <Brand variant="full" />
+      <h1 id="storage-recovery-title">{storageLabels.title}</h1>
+      <p role="alert">{recoveryData.status === "legacy-corrupt" ? storageLabels.legacyCorrupt : storageLabels[recoveryData.status]}</p>
+      {(recoveryData.rawCurrent !== null || recoveryData.rawLegacy !== null) && <button className="button-secondary" type="button" onClick={() => downloadRecoveryData()}>{storageLabels.exportRecovery}</button>}
+      {recoveryData.rawLegacy && recoveryData.status !== "legacy-corrupt" && <button className="button-secondary" type="button" onClick={recoverLegacyData}>{storageLabels.recoverLegacy}</button>}
+      <button className="button-primary" type="button" onClick={startFreshAfterRecovery}>{storageLabels.startFresh}</button>
+      {storageMessage && <p role="alert">{storageMessage}</p>}
+      <LanguageSelector language={appLanguage} label={languageLabels[appLanguage].application} onChange={setAppLanguage} visibleLabel />
+    </section>
+  </main>;
+  if (!store) return <main className="app-shell" aria-busy="true" />;
   return <main className="app-shell">
     <nav className="topbar" ref={navigationRef} aria-label={labels.primaryNavigation}>
       <Brand onClick={event => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; navigateToView("editor"); }} />
@@ -302,6 +485,18 @@ export default function Home() {
         <LanguageSelector language={appLanguage} label={languageLabels[appLanguage].application} onChange={setAppLanguage} visibleLabel />
       </div>
     </nav>
+    {storageStatus !== "ready" && <section className="storage-alert" role="alert" aria-live="assertive">
+      <p>{storageStatus === "volatile" ? storageLabels.unavailable : storageStatus === "migration-failed" ? storageLabels.migrationFailed : storageStatus === "quota" ? storageLabels.quota : storageLabels.conflict}</p>
+      {storageConflict && <>
+        <button className="button-secondary" type="button" onClick={() => downloadRecoveryData({ rawCurrent: storageConflict.raw, rawLegacy: null }, "cvmaker-other-tab-recovery.json")}>{storageLabels.exportRecovery}</button>
+        {store && <button className="button-secondary" type="button" onClick={() => downloadRecoveryData({ rawCurrent: JSON.stringify(store), rawLegacy: null }, "cvmaker-this-tab-recovery.json")}>{storageLabels.exportRecovery}</button>}
+      </>}
+      {storageStatus === "conflict" ? <>
+        {storageConflict?.store && <button className="button-secondary" type="button" onClick={loadExternalVersion}>{storageLabels.reloadExternal}</button>}
+        <button className="button-primary" type="button" onClick={keepLocalVersion}>{storageLabels.keepLocal}</button>
+      </> : <button className="button-secondary" type="button" onClick={retryPersistence}>{storageLabels.retrySave}</button>}
+      {storageMessage && <span>{storageMessage}</span>}
+    </section>}
     {view === "editor" && <div className="editor-context-toolbar">
       <span className="active-document-name">{labels.editingDocument.replace("{name}", activeDocument?.name ?? labels.myCV)}</span>
       <LanguageSelector language={cv.language} label={languageLabels[appLanguage].cv} onChange={updateCVLanguage} visibleLabel />
@@ -309,7 +504,7 @@ export default function Home() {
       <button className="button-secondary reset-button" onClick={clear}>{labels.reset}</button>
       <div className="pdf-export"><button className="button-primary" type="button" aria-expanded={exportMenuOpen} aria-controls="pdf-export-menu" aria-busy={Boolean(exportingMode)} onClick={() => setExportMenuOpen(open => !open)} disabled={Boolean(exportingMode)}>{exportingMode ? (exportingMode === "digital" ? labels.exportingDigital : labels.exportingPrint) : "↓ " + labels.export}</button><div id="pdf-export-menu" className="pdf-export-menu" role="group" aria-label={labels.export} hidden={!exportMenuOpen}><button type="button" className="pdf-export-option" onClick={() => void exportPDF("digital")} disabled={Boolean(exportingMode)}><span><strong>{labels.exportDigital}</strong><small>{labels.exportDigitalDesc}</small></span><em>{exportingMode === "digital" ? labels.exporting : labels.exportDefault}</em></button><button type="button" className="pdf-export-option" onClick={() => void exportPDF("print")} disabled={Boolean(exportingMode)}><span><strong>{labels.exportPrint}</strong><small>{labels.exportPrintDesc}</small></span><em>{exportingMode === "print" ? labels.exporting : "A4"}</em></button></div></div>
     </div>}
-    {view === "documents" ? <section className="documents-page"><div className="documents-heading"><p className="kicker">{labels.yourSpace}</p><h1>{labels.documents}</h1><p>{labels.documentsDescription}</p><button className="button-primary" onClick={createNewDocument}>＋ {labels.newDocument}</button><button className="button-secondary" onClick={() => importRef.current?.click()}>{labels.importJSON}</button><input ref={importRef} type="file" accept="application/json,.json,.cvmaker.json" hidden onChange={event => void importJSON(event.target.files?.[0])} /></div>{(docMessage || (saved !== labels.saved && saved !== labels.saving)) && <p role="status">{docMessage || saved}</p>}<div className="document-list">{store.documents.map(document => <article className="document-card" key={document.id}><div><h2>{document.name}{document.id === store.activeDocumentId ? ` · ${labels.active}` : ""}</h2><p>{labels.created}: {new Date(document.createdAt).toLocaleDateString(appLanguage)} · {labels.lastModified}: {new Date(document.updatedAt).toLocaleDateString(appLanguage)} · {labels[document.cv.template]}</p><p>{document.cv.personal.name || labels.noName} · {document.cv.experience.length} {labels.experience.toLowerCase()} · {document.cv.skills.length} {labels.skills.toLowerCase()}</p></div><div className="document-actions"><button onClick={() => { setStore(previous => previous ? { ...previous, activeDocumentId: document.id } : previous); setView("editor"); }}>{labels.open}</button><button onClick={() => duplicateDocument(document.id)}>{labels.duplicate}</button><button onClick={() => renameDocument(document.id)}>{labels.rename}</button><button onClick={() => exportJSON(document.id)}>{labels.exportJSON}</button><button onClick={() => deleteDocument(document.id)}>{labels.deleteDocument}</button></div></article>)}</div><footer className="editor-footer"><span>{labels.privacyNotice}</span><span className="footer-brand">CVMAKER <i>by</i> <a href="https://github.com/xflaup" target="_blank" rel="noreferrer">xflaup</a></span></footer></section> : view === "ats" ? <ATSChecker cv={cv} appLanguage={appLanguage} onReturnToEditor={() => setView("editor")} onNavigateToSection={navigateToATSSection} /> : view === "jobMatching" ? <JobMatching key={matchingSessionKey(activeDocumentId)} cv={cv} appLanguage={appLanguage} onReturnToEditor={() => setView("editor")} onNavigateToSection={navigateToATSSection} /> : view === "aiSettings" ? <AISettings language={appLanguage} config={aiConfig} enabled={aiEnabled} onConfig={setAIConfig} onEnabled={setAIEnabled} /> : view === "translateCV" ? <CVTranslator key={activeDocumentId} cv={cv} language={appLanguage} config={aiConfig} enabled={aiEnabled} onCancel={() => setView("editor")} onSave={saveTranslatedDocument} /> : <><header className="workspace-heading"><div><p className="kicker">{labels.yourSpace}</p><h1>{labels.headline}</h1><p>{labels.intro}</p></div><div className="workspace-note">{labels.private} <span>·</span> {labels.stored}</div></header>
+    {view === "documents" ? <section className="documents-page"><div className="documents-heading"><p className="kicker">{labels.yourSpace}</p><h1>{labels.documents}</h1><p>{labels.documentsDescription}</p><button className="button-primary" onClick={createNewDocument}>＋ {labels.newDocument}</button><button className="button-secondary" onClick={() => importRef.current?.click()}>{labels.importJSON}</button><input ref={importRef} type="file" accept="application/json,.json,.cvmaker.json" hidden onChange={event => void importJSON(event.target.files?.[0])} /></div>{(docMessage || (saved !== labels.saved && saved !== labels.saving)) && <p role="status">{docMessage || saved}</p>}<div className="document-list">{store.documents.map(document => <article className="document-card" key={document.id}><div><h2>{document.name}{document.id === store.activeDocumentId ? ` · ${labels.active}` : ""}</h2><p>{labels.created}: {new Date(document.createdAt).toLocaleDateString(appLanguage)} · {labels.lastModified}: {new Date(document.updatedAt).toLocaleDateString(appLanguage)} · {labels[document.cv.template]}</p><p>{document.cv.personal.name || labels.noName} · {document.cv.experience.length} {labels.experience.toLowerCase()} · {document.cv.skills.length} {labels.skills.toLowerCase()}</p></div><div className="document-actions"><button onClick={() => { if (storeRef.current) commitStore({ ...storeRef.current, activeDocumentId: document.id }); setView("editor"); }}>{labels.open}</button><button onClick={() => duplicateDocument(document.id)}>{labels.duplicate}</button><button onClick={() => renameDocument(document.id)}>{labels.rename}</button><button onClick={() => exportJSON(document.id)}>{labels.exportJSON}</button><button onClick={() => deleteDocument(document.id)}>{labels.deleteDocument}</button></div></article>)}</div><footer className="editor-footer"><span>{labels.privacyNotice}</span><span className="footer-brand">CVMAKER <i>by</i> <a href="https://github.com/xflaup" target="_blank" rel="noreferrer">xflaup</a></span></footer></section> : view === "ats" ? <ATSChecker cv={cv} appLanguage={appLanguage} onReturnToEditor={() => setView("editor")} onNavigateToSection={navigateToATSSection} /> : view === "jobMatching" ? <JobMatching key={matchingSessionKey(activeDocumentId)} cv={cv} appLanguage={appLanguage} onReturnToEditor={() => setView("editor")} onNavigateToSection={navigateToATSSection} /> : view === "aiSettings" ? <AISettings language={appLanguage} config={aiConfig} enabled={aiEnabled} onConfig={setAIConfig} onEnabled={setAIEnabled} /> : view === "translateCV" ? <CVTranslator key={activeDocumentId} cv={cv} language={appLanguage} config={aiConfig} enabled={aiEnabled} onCancel={() => setView("editor")} onSave={saveTranslatedDocument} /> : <><header className="workspace-heading"><div><p className="kicker">{labels.yourSpace}</p><h1>{labels.headline}</h1><p>{labels.intro}</p></div><div className="workspace-note">{labels.private} <span>·</span> {labels.stored}</div></header>
     {exportError && <p className="error-message" role="alert">{exportError}</p>}
     <div className="mobile-tabs" role="group" aria-label={labels.editorNav}><button type="button" className={activeTab === "edit" ? "selected" : ""} aria-pressed={activeTab === "edit"} onClick={() => setActiveTab("edit")}>{labels.editTab}</button><button type="button" className={activeTab === "preview" ? "selected" : ""} aria-pressed={activeTab === "preview"} onClick={() => setActiveTab("preview")}>{labels.previewTab}</button></div>
     <div className="workspace"><div className={"editor-panel " + (activeTab === "preview" ? "mobile-hidden" : "")}>
