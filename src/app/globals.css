@@ -1816,3 +1816,49 @@ textarea:focus-visible {
 .translation-disclosure h3 { margin: 0 0 .5rem; }.translation-disclosure p { line-height: 1.55; }.translation-disclosure .ai-toggle { margin-top: 1rem; }
 .translation-preview { max-height: 70vh; overflow: auto; margin: 1rem 0; padding: 1rem; background: #e7e2dc; }.translation-preview .resume-page { margin: 0 auto; }
 .cv-translator progress { display: block; width: 100%; margin-top: .75rem; accent-color: #7652a5; }
+
+/* Navigation redesign */
+.topbar { position: relative; z-index: 20; flex-wrap: nowrap; }
+.desktop-primary-navigation, .desktop-global-navigation { display: flex; align-items: center; gap: clamp(8px, 1.4vw, 20px); }
+.desktop-primary-navigation { margin: 0 auto; }
+.desktop-global-navigation { justify-content: flex-end; gap: 16px; }
+.nav-link, .mobile-nav-link { position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 9px; border: 0; background: transparent; color: #5f5a64; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.nav-link:hover, .mobile-nav-link:hover { color: #29252d; }
+.nav-link[aria-current="page"] { color: #29252d; font-weight: 600; }
+.nav-link[aria-current="page"]::after { position: absolute; right: 9px; bottom: 3px; left: 9px; height: 2px; background: #7652a5; content: ""; }
+.nav-link:focus-visible, .mobile-nav-link:focus-visible, .mobile-menu-toggle:focus-visible, .navigation-menu button:focus-visible { outline: 2px solid #7652a5; outline-offset: 3px; }
+.nav-caret { color: #77717d; font-size: 15px; line-height: 1; }
+.navigation-dropdown { position: relative; }
+.navigation-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; display: grid; min-width: 190px; padding: 6px; border: 1px solid #e5e0e7; background: #fff; box-shadow: 0 8px 24px rgb(41 37 45 / 9%); }
+.navigation-menu-right { right: 0; left: auto; }
+.navigation-menu[hidden], .mobile-navigation-menu[hidden] { display: none; }
+.navigation-menu button { min-height: 40px; padding: 8px 10px; border: 0; background: transparent; color: #29252d; text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+.navigation-menu button:hover { background: #f7f5f1; }
+.mobile-menu-toggle, .mobile-navigation-menu { display: none; }
+.language-select { gap: 7px; }
+.language-select-label { color: #77717d; font-size: 10px; white-space: nowrap; }
+.editor-context-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-height: 58px; padding: 8px 0; border-bottom: 1px solid #e5e0e7; }
+.editor-context-toolbar .language-select { margin-right: auto; }
+.editor-context-toolbar .save-status { margin: 0; }
+.mobile-tools-group { display: grid; padding: 8px 0 8px 13px; border-left: 2px solid #e9e4ec; }
+.mobile-tools-group > span { padding: 7px 10px 3px; color: #77717d; font-size: 11px; font-weight: 600; }
+
+@media (max-width: 900px) {
+  .topbar { min-height: 64px; justify-content: space-between; gap: 14px; padding: 7px 0; }
+  .desktop-primary-navigation, .desktop-global-navigation { display: none; }
+  .mobile-menu-toggle { display: inline-grid; place-items: center; width: 42px; height: 42px; border: 1px solid #e5e0e7; background: transparent; color: #29252d; font-size: 20px; cursor: pointer; }
+  .mobile-navigation-menu:not([hidden]) { position: absolute; top: calc(100% + 1px); right: 0; left: 0; z-index: 25; display: grid; gap: 2px; padding: 12px 14px 16px; border: 1px solid #e5e0e7; border-top: 0; background: #f7f5f1; box-shadow: 0 12px 22px rgb(41 37 45 / 8%); }
+  .mobile-navigation-menu .mobile-nav-link { justify-content: flex-start; min-height: 42px; padding: 0 11px; text-align: left; }
+  .mobile-navigation-menu .mobile-nav-link[aria-current="page"] { border-left: 2px solid #7652a5; color: #29252d; font-weight: 600; }
+  .mobile-navigation-menu .language-select { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 11px 0; border-top: 1px solid #e5e0e7; }
+  .mobile-navigation-menu .language-select-label { color: #29252d; font-size: 12px; }
+  .mobile-navigation-menu .language-select select { max-width: 180px; }
+  .editor-context-toolbar { justify-content: flex-start; }
+  .editor-context-toolbar .language-select { flex: 1 1 100%; justify-content: space-between; margin-right: 0; }
+}
+@media (max-width: 460px) {
+  .topbar { min-height: 58px; }
+  .mobile-menu-toggle { width: 40px; height: 40px; }
+  .editor-context-toolbar { gap: 8px; }
+  .editor-context-toolbar .button-primary, .editor-context-toolbar .button-secondary { font-size: 10px; }
+}

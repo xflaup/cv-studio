@@ -56,8 +56,8 @@ function SelectField({ label, value, options, onChange }: { label: string; value
 function DesignSlider({ label, value, min, max, step, suffix, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix?: string; onChange: (value: number) => void }) {
   return <label className="design-control"><span>{label}</span><input type="range" min={min} max={max} step={step} value={value} aria-label={label} onChange={event => onChange(Number(event.target.value))} /><output>{value}{suffix || ""}</output></label>;
 }
-function LanguageSelector({ language, label, onChange }: { language: Language; label: string; onChange: (language: Language) => void }) {
-  return <label className="language-select"><span className="sr-only">{label}</span><select aria-label={label} value={language} onChange={event => onChange(event.target.value as Language)}>{localeList.map(code => <option key={code} value={code}>{languageLabels[code].native}</option>)}</select></label>;
+function LanguageSelector({ language, label, onChange, visibleLabel = false }: { language: Language; label: string; onChange: (language: Language) => void; visibleLabel?: boolean }) {
+  return <label className="language-select"><span className={visibleLabel ? "language-select-label" : "sr-only"}>{label}</span><select aria-label={label} value={language} onChange={event => onChange(event.target.value as Language)}>{localeList.map(code => <option key={code} value={code}>{languageLabels[code].native}</option>)}</select></label>;
 }
 function TemplateThumbnail({ id }: { id: string }) { return <div className={"template-thumb thumb-" + id}><span /><i /><b /><em /><small /><strong /></div>; }
 const currentTimestamp = () => Date.now();
@@ -78,15 +78,58 @@ export default function Home() {
   const [appLanguage, setAppLanguage] = useState<ApplicationLanguage>("en");
   const [saved, setSaved] = useState("Saved on this device"), [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
   const [view, setView] = useState<"editor" | "documents" | "ats" | "jobMatching" | "aiSettings" | "translateCV">("editor"), [docMessage, setDocMessage] = useState("");
+  const [navigationMenu, setNavigationMenu] = useState<"tools" | "settings" | null>(null), [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiEnabled, setAIEnabled] = useState(false);
   const [aiConfig, setAIConfig] = useState<AIProviderConfig>({ provider: "openai", model: "", apiKey: "", endpoint: "http://localhost:11434", proxyEndpoint: "" });
   const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false });
   const [exportingMode, setExportingMode] = useState<"digital" | "print" | null>(null), [exportMenuOpen, setExportMenuOpen] = useState(false), [photoError, setPhotoError] = useState(""), [exportError, setExportError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null), importRef = useRef<HTMLInputElement>(null);
+  const navigationRef = useRef<HTMLElement>(null), toolsTriggerRef = useRef<HTMLButtonElement>(null), settingsTriggerRef = useRef<HTMLButtonElement>(null), mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const storeRef = useRef<DocumentStore | null>(null), historyRef = useRef(new CVEditHistory());
   const activeDocument = store?.documents.find(document => document.id === store.activeDocumentId);
   const activeDocumentId = store?.activeDocumentId;
   const cv = activeDocument?.cv ?? emptyCV, labels = useMemo(() => t(appLanguage), [appLanguage]);
+  const navigateToView = (nextView: "editor" | "documents" | "ats" | "jobMatching" | "aiSettings") => {
+    setView(nextView); setNavigationMenu(null); setMobileMenuOpen(false); setExportMenuOpen(false);
+    if (nextView === "editor") setActiveTab("edit");
+  };
+  useEffect(() => {
+    if (!navigationMenu && !mobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      const wasMobileOpen = mobileMenuOpen;
+      setNavigationMenu(null); setMobileMenuOpen(false);
+      window.requestAnimationFrame(() => (wasMobileOpen ? mobileMenuTriggerRef.current : navigationMenu === "tools" ? toolsTriggerRef.current : settingsTriggerRef.current)?.focus());
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!navigationRef.current?.contains(event.target as Node)) { setNavigationMenu(null); setMobileMenuOpen(false); }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => { document.removeEventListener("keydown", handleKeyDown); document.removeEventListener("pointerdown", handlePointerDown); };
+  }, [navigationMenu, mobileMenuOpen]);
+  const moveMenuFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='menuitem']"));
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex: number | undefined;
+    if (event.key === "ArrowDown") nextIndex = (index + 1) % items.length;
+    if (event.key === "ArrowUp") nextIndex = (index - 1 + items.length) % items.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = items.length - 1;
+    if (nextIndex !== undefined) { event.preventDefault(); items[nextIndex].focus(); }
+  };
+  const openMenuFromKeyboard = (event: React.KeyboardEvent<HTMLButtonElement>, menu: "tools" | "settings") => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const menuId = event.currentTarget.getAttribute("aria-controls") || "", focusLast = event.key === "ArrowUp";
+    event.preventDefault(); setNavigationMenu(menu);
+    window.requestAnimationFrame(() => {
+      const menuElement = document.getElementById(menuId);
+      const items = menuElement?.querySelectorAll<HTMLButtonElement>("[role='menuitem']");
+      (focusLast ? items?.[items.length - 1] : items?.[0])?.focus();
+    });
+  };
   const navigateToATSSection = (section: ATSSectionReference) => {
     setActiveTab("edit"); setView("editor");
     window.setTimeout(() => document.getElementById(`editor-${section}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
@@ -220,7 +263,38 @@ export default function Home() {
 
   if (!loaded || !store) return <main className="app-shell" aria-busy="true" />;
   return <main className="app-shell">
-    <nav className="topbar"><Brand /><div className="top-actions"><button className="button-secondary" onClick={() => { setExportMenuOpen(false); setView(view === "documents" ? "editor" : "documents"); }}>{view === "documents" ? labels.backToEditor : labels.documents}</button><button className="button-secondary" onClick={() => setView(view === "ats" ? "editor" : "ats")}>{view === "ats" ? labels.backToEditor : labels.atsChecker}</button><button className="button-secondary" onClick={() => setView(view === "jobMatching" ? "editor" : "jobMatching")}>{view === "jobMatching" ? labels.backToEditor : labels.jobMatching}</button><button className="button-secondary" onClick={() => setView(view === "aiSettings" ? "editor" : "aiSettings")}>{view === "aiSettings" ? labels.backToEditor : labels.aiSettings}</button><button className="button-secondary" onClick={() => setView(view === "translateCV" ? "editor" : "translateCV")} disabled={!aiEnabled || !aiConfig.model.trim()}>{view === "translateCV" ? labels.backToEditor : labels.translateCV}</button><LanguageSelector language={appLanguage} label={languageLabels[appLanguage].application} onChange={setAppLanguage} /><LanguageSelector language={cv.language} label={languageLabels[appLanguage].cv} onChange={updateCVLanguage} />{view === "editor" && <><span className="save-status"><i />{saved}</span><button className="button-secondary reset-button" onClick={clear}>{labels.reset}</button><div className="pdf-export"><button className="button-primary" type="button" aria-expanded={exportMenuOpen} aria-controls="pdf-export-menu" aria-busy={Boolean(exportingMode)} onClick={() => setExportMenuOpen(open => !open)} disabled={Boolean(exportingMode)}>{exportingMode ? (exportingMode === "digital" ? labels.exportingDigital : labels.exportingPrint) : "↓ " + labels.export}</button><div id="pdf-export-menu" className="pdf-export-menu" role="group" aria-label={labels.export} hidden={!exportMenuOpen}><button type="button" className="pdf-export-option" onClick={() => void exportPDF("digital")} disabled={Boolean(exportingMode)}><span><strong>{labels.exportDigital}</strong><small>{labels.exportDigitalDesc}</small></span><em>{exportingMode === "digital" ? labels.exporting : labels.exportDefault}</em></button><button type="button" className="pdf-export-option" onClick={() => void exportPDF("print")} disabled={Boolean(exportingMode)}><span><strong>{labels.exportPrint}</strong><small>{labels.exportPrintDesc}</small></span><em>{exportingMode === "print" ? labels.exporting : "A4"}</em></button></div></div></> }</div></nav>
+    <nav className="topbar" ref={navigationRef} aria-label={labels.primaryNavigation}>
+      <Brand onClick={event => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; navigateToView("editor"); }} />
+      <div className="desktop-primary-navigation">
+        <button type="button" className="nav-link" aria-current={view === "editor" || view === "translateCV" ? "page" : undefined} onClick={() => navigateToView("editor")}>{labels.editorNav}</button>
+        <button type="button" className="nav-link" aria-current={view === "documents" ? "page" : undefined} onClick={() => navigateToView("documents")}>{labels.documents}</button>
+        <div className="navigation-dropdown">
+          <button ref={toolsTriggerRef} type="button" className="nav-link" aria-haspopup="menu" aria-expanded={navigationMenu === "tools"} aria-controls="tools-navigation-menu" aria-current={view === "ats" || view === "jobMatching" ? "page" : undefined} onKeyDown={event => openMenuFromKeyboard(event, "tools")} onClick={() => setNavigationMenu(open => open === "tools" ? null : "tools")}>{labels.tools}<span className="nav-caret" aria-hidden="true">⌄</span></button>
+          <div id="tools-navigation-menu" className="navigation-menu" role="menu" aria-label={labels.tools} hidden={navigationMenu !== "tools"} onKeyDown={moveMenuFocus}>
+            <button type="button" role="menuitem" aria-current={view === "ats" ? "page" : undefined} onClick={() => navigateToView("ats")}>{labels.atsChecker}</button>
+            <button type="button" role="menuitem" aria-current={view === "jobMatching" ? "page" : undefined} onClick={() => navigateToView("jobMatching")}>{labels.jobMatching}</button>
+          </div>
+        </div>
+      </div>
+      <div className="desktop-global-navigation">
+        <LanguageSelector language={appLanguage} label={languageLabels[appLanguage].application} onChange={setAppLanguage} visibleLabel />
+        <div className="navigation-dropdown">
+          <button ref={settingsTriggerRef} type="button" className="nav-link" aria-haspopup="menu" aria-expanded={navigationMenu === "settings"} aria-controls="settings-navigation-menu" aria-current={view === "aiSettings" ? "page" : undefined} onKeyDown={event => openMenuFromKeyboard(event, "settings")} onClick={() => setNavigationMenu(open => open === "settings" ? null : "settings")}>{labels.settings}<span className="nav-caret" aria-hidden="true">⌄</span></button>
+          <div id="settings-navigation-menu" className="navigation-menu navigation-menu-right" role="menu" aria-label={labels.settings} hidden={navigationMenu !== "settings"} onKeyDown={moveMenuFocus}>
+            <button type="button" role="menuitem" aria-current={view === "aiSettings" ? "page" : undefined} onClick={() => navigateToView("aiSettings")}>{labels.aiSettings}</button>
+          </div>
+        </div>
+      </div>
+      <button ref={mobileMenuTriggerRef} className="mobile-menu-toggle" type="button" aria-label={mobileMenuOpen ? labels.closeMenu : labels.openMenu} aria-expanded={mobileMenuOpen} aria-controls="mobile-navigation-menu" onClick={() => { setMobileMenuOpen(open => !open); setNavigationMenu(null); }}><span aria-hidden="true">{mobileMenuOpen ? "×" : "☰"}</span></button>
+      <div id="mobile-navigation-menu" className="mobile-navigation-menu" hidden={!mobileMenuOpen}>
+        <button type="button" className="mobile-nav-link" aria-current={view === "editor" || view === "translateCV" ? "page" : undefined} onClick={() => navigateToView("editor")}>{labels.editorNav}</button>
+        <button type="button" className="mobile-nav-link" aria-current={view === "documents" ? "page" : undefined} onClick={() => navigateToView("documents")}>{labels.documents}</button>
+        <div className="mobile-tools-group"><span>{labels.tools}</span><button type="button" className="mobile-nav-link" aria-current={view === "ats" ? "page" : undefined} onClick={() => navigateToView("ats")}>{labels.atsChecker}</button><button type="button" className="mobile-nav-link" aria-current={view === "jobMatching" ? "page" : undefined} onClick={() => navigateToView("jobMatching")}>{labels.jobMatching}</button></div>
+        <button type="button" className="mobile-nav-link" aria-current={view === "aiSettings" ? "page" : undefined} onClick={() => navigateToView("aiSettings")}>{labels.aiSettings}</button>
+        <LanguageSelector language={appLanguage} label={languageLabels[appLanguage].application} onChange={setAppLanguage} visibleLabel />
+      </div>
+    </nav>
+    {view === "editor" && <div className="editor-context-toolbar"><LanguageSelector language={cv.language} label={languageLabels[appLanguage].cv} onChange={updateCVLanguage} visibleLabel /><span className="save-status"><i />{saved}</span><button className="button-secondary reset-button" onClick={clear}>{labels.reset}</button><div className="pdf-export"><button className="button-primary" type="button" aria-expanded={exportMenuOpen} aria-controls="pdf-export-menu" aria-busy={Boolean(exportingMode)} onClick={() => setExportMenuOpen(open => !open)} disabled={Boolean(exportingMode)}>{exportingMode ? (exportingMode === "digital" ? labels.exportingDigital : labels.exportingPrint) : "↓ " + labels.export}</button><div id="pdf-export-menu" className="pdf-export-menu" role="group" aria-label={labels.export} hidden={!exportMenuOpen}><button type="button" className="pdf-export-option" onClick={() => void exportPDF("digital")} disabled={Boolean(exportingMode)}><span><strong>{labels.exportDigital}</strong><small>{labels.exportDigitalDesc}</small></span><em>{exportingMode === "digital" ? labels.exporting : labels.exportDefault}</em></button><button type="button" className="pdf-export-option" onClick={() => void exportPDF("print")} disabled={Boolean(exportingMode)}><span><strong>{labels.exportPrint}</strong><small>{labels.exportPrintDesc}</small></span><em>{exportingMode === "print" ? labels.exporting : "A4"}</em></button></div></div></div>}
     {view === "documents" ? <section className="documents-page"><div className="documents-heading"><p className="kicker">{labels.yourSpace}</p><h1>{labels.documents}</h1><p>{labels.documentsDescription}</p><button className="button-primary" onClick={createNewDocument}>＋ {labels.newDocument}</button><button className="button-secondary" onClick={() => importRef.current?.click()}>{labels.importJSON}</button><input ref={importRef} type="file" accept="application/json,.json,.cvmaker.json" hidden onChange={event => void importJSON(event.target.files?.[0])} /></div>{(docMessage || (saved !== labels.saved && saved !== labels.saving)) && <p role="status">{docMessage || saved}</p>}<div className="document-list">{store.documents.map(document => <article className="document-card" key={document.id}><div><h2>{document.name}{document.id === store.activeDocumentId ? ` · ${labels.active}` : ""}</h2><p>{labels.created}: {new Date(document.createdAt).toLocaleDateString(appLanguage)} · {labels.lastModified}: {new Date(document.updatedAt).toLocaleDateString(appLanguage)} · {labels[document.cv.template]}</p><p>{document.cv.personal.name || labels.noName} · {document.cv.experience.length} {labels.experience.toLowerCase()} · {document.cv.skills.length} {labels.skills.toLowerCase()}</p></div><div className="document-actions"><button onClick={() => { setStore(previous => previous ? { ...previous, activeDocumentId: document.id } : previous); setView("editor"); }}>{labels.open}</button><button onClick={() => duplicateDocument(document.id)}>{labels.duplicate}</button><button onClick={() => renameDocument(document.id)}>{labels.rename}</button><button onClick={() => exportJSON(document.id)}>{labels.exportJSON}</button><button onClick={() => deleteDocument(document.id)}>{labels.deleteDocument}</button></div></article>)}</div><footer className="editor-footer"><span>{labels.privacyNotice}</span><span className="footer-brand">CVMAKER <i>by</i> <a href="https://github.com/xflaup" target="_blank" rel="noreferrer">xflaup</a></span></footer></section> : view === "ats" ? <ATSChecker cv={cv} appLanguage={appLanguage} onReturnToEditor={() => setView("editor")} onNavigateToSection={navigateToATSSection} /> : view === "jobMatching" ? <JobMatching key={matchingSessionKey(activeDocumentId)} cv={cv} appLanguage={appLanguage} onReturnToEditor={() => setView("editor")} onNavigateToSection={navigateToATSSection} /> : view === "aiSettings" ? <AISettings language={appLanguage} config={aiConfig} enabled={aiEnabled} onConfig={setAIConfig} onEnabled={setAIEnabled} /> : view === "translateCV" ? <CVTranslator key={activeDocumentId} cv={cv} language={appLanguage} config={aiConfig} enabled={aiEnabled} onCancel={() => setView("editor")} onSave={saveTranslatedDocument} /> : <><header className="workspace-heading"><div><p className="kicker">{labels.yourSpace}</p><h1>{labels.headline}</h1><p>{labels.intro}</p></div><div className="workspace-note">{labels.private} <span>·</span> {labels.stored}</div></header>
     {exportError && <p className="error-message" role="alert">{exportError}</p>}
     <div className="mobile-tabs"><button className={activeTab === "edit" ? "selected" : ""} onClick={() => setActiveTab("edit")}>{cv.language === "sk" ? "Upraviť" : "Edit CV"}</button><button className={activeTab === "preview" ? "selected" : ""} onClick={() => setActiveTab("preview")}>{cv.language === "sk" ? "Náhľad" : "Preview"}</button></div>
