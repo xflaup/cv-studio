@@ -47,7 +47,7 @@
 
   --color-charcoal-soft: #49454E;
   --color-muted-light: #99939D;
-  --color-placeholder: #AAA5AE;
+  --color-placeholder: #77717D;
   --color-canvas: #EEEAE5;
   --color-surface-subtle: #FCFBF9;
   --color-input: #FBFAF8;
@@ -1861,4 +1861,83 @@ textarea:focus-visible {
   .mobile-menu-toggle { width: 40px; height: 40px; }
   .editor-context-toolbar { gap: 8px; }
   .editor-context-toolbar .button-primary, .editor-context-toolbar .button-secondary { font-size: 10px; }
+}
+
+/* UX polish: readable editor controls and predictable tablet/mobile sizing */
+.kicker { font-size: 10px; }
+.workspace-note { font-size: 10px; }
+.field > span { color: var(--color-charcoal-soft); font-size: 11px; }
+.field input, .field textarea, .field select { font-size: 13px; }
+.field input, .field select { min-height: 42px; height: auto; }
+.field textarea { min-height: 92px; }
+.field input::placeholder, .field textarea::placeholder { color: var(--color-placeholder); }
+.photo-control strong { font-size: 12px; }
+.photo-control p { color: var(--color-muted); font-size: 11px; line-height: 1.45; }
+.text-button { display: inline-flex; align-items: center; min-height: 40px; margin-right: 8px; font-size: 11px; }
+.empty-note { color: var(--color-muted); font-size: 12px; line-height: 1.5; }
+.photo-error, .error-message { font-size: 12px; line-height: 1.5; }
+.add-button { min-height: 42px; padding: 8px 4px; font-size: 12px; }
+.entry-caption { align-items: center; color: var(--color-muted); font-size: 11px; }
+.entry-caption button { min-width: 44px; min-height: 40px; font-size: 11px; }
+.visibility-toggle { min-height: 40px; padding: 6px 8px; font-size: 11px; }
+.field-guidance { color: var(--color-muted); font-size: 11px; line-height: 1.5; }
+.field-guidance span { color: var(--color-muted); }
+.group-heading-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.optional-badge { display: inline-flex; align-items: center; min-height: 22px; padding: 2px 7px; border: 1px solid var(--color-border); color: var(--color-muted); font: 500 10px/1.2 var(--font-sans); }
+.template-name { font-size: 12px; }
+.template-description { color: var(--color-muted); font-size: 11px; line-height: 1.45; }
+.editor-context-toolbar { justify-content: flex-start; gap: clamp(8px, 1.2vw, 18px); }
+.active-document-name { min-width: 0; max-width: 30%; margin-right: auto; overflow: hidden; color: var(--color-charcoal-soft); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.editor-context-toolbar .language-select { margin-right: 0; }
+.editor-context-toolbar .save-status { color: var(--color-muted); margin: 0; font-size: 12px; }
+.editor-context-toolbar .save-status i { width: 7px; height: 7px; }
+.mobile-tabs button { min-height: 44px; font-size: 12px; }
+.mobile-tabs button[aria-pressed="true"] { color: var(--color-charcoal); font-weight: 600; }
+.preview-toolbar { font-size: 11px; letter-spacing: .04em; }
+.preview-footnote { color: var(--color-muted); font-size: 11px; line-height: 1.5; }
+.history-actions .button-secondary { width: 40px; min-width: 40px; height: 40px; }
+.section-order-keyboard button { width: 40px; height: 40px; }
+.documents-page { width: min(1120px, 100%); }
+.documents-heading > p:not(.kicker) { color: var(--color-muted); font-size: 14px; line-height: 1.55; }
+.document-card { border-radius: 8px; }
+.document-actions button { min-height: 44px; padding: 8px 12px; font-size: 13px; }
+.ats-score-card, .ats-severity-counts, .ats-category-card, .ats-finding, .job-input-card, .matching-overview, .job-requirement { border-radius: 8px; }
+.ats-empty { color: var(--color-muted); border-radius: 8px; line-height: 1.5; }
+.ai-settings-form, .ai-privacy-panel { border-radius: 8px; }
+.button-primary, .button-secondary { min-height: 42px; font-size: 12px; }
+.nav-link { min-height: 42px; }
+.optional-badge { font-size: 11px; }
+
+@media (max-width: 900px) {
+  .workspace { grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); gap: clamp(16px, 3vw, 28px); }
+  .skill-entry .field-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .button-primary, .button-secondary { min-height: 44px; padding-right: 12px; padding-left: 12px; font-size: 12px; }
+  .mobile-menu-toggle { width: 44px; height: 44px; }
+  .mobile-navigation-menu .language-select select { min-height: 44px; }
+  .editor-context-toolbar .language-select select { min-height: 44px; }
+  .editor-context-toolbar .button-primary, .editor-context-toolbar .button-secondary { min-height: 44px; font-size: 12px; }
+  .editor-context-toolbar .reset-button { display: inline-flex; }
+  .text-button, .visibility-toggle, .section-order-keyboard button { min-height: 44px; }
+  .section-order-keyboard button { width: 44px; }
+  .history-actions .button-secondary { width: 44px; min-width: 44px; height: 44px; }
+  .documents-page, .ats-page, .job-matching-page, .ai-settings-page { width: min(100%, 600px); }
+  .documents-page { margin-top: 28px; }
+  .workspace-heading { padding-top: 28px; }
+  .active-document-name { flex: 1 1 100%; max-width: 100%; margin: 0; }
+  .editor-context-toolbar .language-select { flex: 1 1 100%; justify-content: space-between; }
+  .editor-context-toolbar .language-select select { max-width: 170px; min-height: 40px; font-size: 12px; }
+  .editor-context-toolbar .save-status { flex: 1 1 auto; }
+  .ats-category-card { min-width: 0; }
+}
+@media (max-width: 460px) {
+  .field-grid, .skill-entry .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .group-heading-row { align-items: flex-start; }
+  .visibility-toggle { flex: 0 0 auto; max-width: 46%; white-space: normal; }
+  .editor-context-toolbar { gap: 7px; }
+  .editor-context-toolbar .button-primary, .editor-context-toolbar .button-secondary { min-height: 40px; padding: 0 10px; font-size: 11px; }
+  .preview-toolbar { align-items: flex-start; flex-direction: column; }
+  .paper-wrap { padding: 7px; }
+  .document-actions { gap: 8px; }
 }
