@@ -12,6 +12,7 @@ function safeEndpoint(raw: string): URL {
 }
 
 export async function executeProviderRequest(config: AIProviderConfig, request: AIRequest, direct: ProviderRequest): Promise<Response> {
+  if (direct.provider === "ollama" && config.proxyEndpoint.trim()) throw new AIProviderError("invalid-config", "A proxy cannot be used with Ollama. Clear the proxy and configure the Ollama endpoint.");
   const controller = new AbortController();
   const timeoutMs = request.timeoutMs ?? 30_000;
   const timer = setTimeout(() => controller.abort(new DOMException("Timeout", "TimeoutError")), timeoutMs);

@@ -1,5 +1,6 @@
 import { defaultDesignSettings, defaultSectionOrder, defaultVisibility, emptyCV, formatBirthDate, isLanguage, type CV, type DesignSettings, type Entry, type Language, type SectionKey, type Skill } from "@/lib/cv-types";
 import { t } from "@/lib/i18n";
+import { isSupportedProfilePhotoSource, MAX_PROFILE_PHOTO_CHARS } from "@/lib/profile-image";
 
 export const DOCUMENT_STORAGE_KEY = "cvmaker-document-store-v2";
 export const LEGACY_STORAGE_KEY = "cv-studio-document";
@@ -9,7 +10,6 @@ export const MAX_ENTRIES_PER_SECTION = 100;
 export const MAX_TOTAL_ENTRIES = 500;
 export const MAX_IMPORT_FIELD_LENGTH = 20_000;
 export const MAX_IMPORT_TEXT_LENGTH = 100_000;
-export const MAX_PROFILE_PHOTO_CHARS = 4_200_000;
 export type CVDocumentRecord = { id: string; name: string; createdAt: string; updatedAt: string; cv: CV };
 export type DocumentStore = { version: 2; activeDocumentId: string; documents: CVDocumentRecord[] };
 export type DocumentExport = { format: "cvmaker-document"; formatVersion: 2; exportedAt: string; document: { name: string; createdAt: string; updatedAt: string }; cv: CV };
@@ -266,7 +266,7 @@ function validateImportedCV(raw: unknown): void {
   if (personal.dateOfBirth !== undefined && typeof personal.dateOfBirth !== "string") throw new DocumentImportError("invalid");
   if (typeof photo === "string" && photo) {
     if (photo.length > MAX_PROFILE_PHOTO_CHARS) throw new DocumentImportError("photo-too-large");
-    if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photo)) throw new DocumentImportError("photo-invalid");
+    if (!isSupportedProfilePhotoSource(photo)) throw new DocumentImportError("photo-invalid");
   }
   const textValues: string[] = [];
   const addValues = (value: unknown, keys: string[]) => {

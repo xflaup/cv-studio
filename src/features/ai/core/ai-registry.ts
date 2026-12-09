@@ -9,6 +9,7 @@ export const AI_PROVIDERS: Record<AIProviderId, AIProvider> = { openai: openAIPr
 export function getAIProvider(provider: AIProviderId): AIProvider { return AI_PROVIDERS[provider]; }
 export function validateProviderConfig(config: AIProviderConfig): void {
   if (!config.model.trim()) throw new AIProviderError("invalid-config", "Enter a model identifier.");
+  if (config.provider === "ollama" && config.proxyEndpoint.trim()) throw new AIProviderError("invalid-config", "A proxy cannot be used with Ollama. Clear the proxy and configure the Ollama endpoint.");
   if (config.provider !== "ollama" && !config.proxyEndpoint.trim() && !config.apiKey.trim()) throw new AIProviderError("missing-key", "Enter an API key or configure a user-managed proxy.");
   if (config.provider === "ollama") {
     let url: URL;

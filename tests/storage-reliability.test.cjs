@@ -22,6 +22,7 @@ Module._resolveFilename = function (request, parent, isMain, options) {
 const storageApi = require("../src/lib/document-storage.ts");
 const { emptyCV } = require("../src/lib/cv-types.ts");
 const { createDebouncedAutosave } = require("../src/lib/debounced-autosave.ts");
+const { isSupportedProfilePhotoSource, validateDecodedPhotoDimensions, validatePhotoUpload, PhotoValidationError } = require("../src/lib/profile-image.ts");
 const {
   assertImportCapacity, assertImportFileSize, createDocument, createStore, DOCUMENT_STORAGE_KEY,
   isDocumentStorageChange, LEGACY_STORAGE_KEY, loadDocumentStore, parseDocumentExport, parseStoredDocumentStore,
@@ -104,6 +105,42 @@ test("malformed legacy storage is exposed as recoverable raw data without deleti
   assert.equal(result.status, "legacy-corrupt");
   assert.equal(result.rawLegacy, legacy);
   assert.equal(storage.values.get(LEGACY_STORAGE_KEY), legacy);
+});
+
+test("stored remote photo values remain recoverable but are not accepted as renderable images", () => {
+  const remotePhoto = "https://images.example.test/candidate.jpg";
+  const currentStore = createStore([createDocument("Current", { ...structuredClone(emptyCV), personal: { ...emptyCV.personal, photo: remotePhoto } })]);
+  const currentRaw = JSON.stringify(currentStore);
+  const loadedCurrent = loadDocumentStore(makeStorage(new Map([[DOCUMENT_STORAGE_KEY, currentRaw]])));
+  assert.equal(loadedCurrent.status, "ready");
+  assert.equal(loadedCurrent.store.documents[0].cv.personal.photo, remotePhoto);
+  assert.equal(isSupportedProfilePhotoSource(loadedCurrent.store.documents[0].cv.personal.photo), false);
+
+  const legacyRaw = JSON.stringify({ ...structuredClone(emptyCV), personal: { ...emptyCV.personal, photo: remotePhoto } });
+  const storage = makeStorage(new Map([[LEGACY_STORAGE_KEY, legacyRaw]]));
+  const loadedLegacy = loadDocumentStore(storage);
+  assert.equal(loadedLegacy.status, "ready");
+  assert.equal(loadedLegacy.store.documents[0].cv.personal.photo, remotePhoto);
+  assert.equal(isSupportedProfilePhotoSource(loadedLegacy.store.documents[0].cv.personal.photo), false);
+  assert.equal(storage.values.has(DOCUMENT_STORAGE_KEY), true);
+});
+
+test("embedded supported photos pass source validation while remote and unsupported schemes fail", () => {
+  assert.equal(isSupportedProfilePhotoSource("data:image/jpeg;base64,AAAA"), true);
+  assert.equal(isSupportedProfilePhotoSource("data:image/png;base64,AAAA"), true);
+  assert.equal(isSupportedProfilePhotoSource("data:image/webp;base64,AAAA"), true);
+  assert.equal(isSupportedProfilePhotoSource("https://example.test/photo.jpg"), false);
+  assert.equal(isSupportedProfilePhotoSource("data:image/svg+xml;base64,PHN2Zz4="), false);
+  assert.equal(isSupportedProfilePhotoSource(""), false);
+});
+
+test("photo upload rejects invalid input types, large files and excessive decoded dimensions", () => {
+  assert.doesNotThrow(() => validatePhotoUpload("image/jpeg", 1024));
+  assert.throws(() => validatePhotoUpload("image/svg+xml", 1024), error => error instanceof PhotoValidationError && error.code === "unsupported-type");
+  assert.throws(() => validatePhotoUpload("image/png", 12 * 1024 * 1024 + 1), error => error.code === "file-too-large");
+  assert.doesNotThrow(() => validateDecodedPhotoDimensions(4032, 3024));
+  assert.throws(() => validateDecodedPhotoDimensions(6000, 4000), error => error instanceof PhotoValidationError && error.code === "dimensions-too-large");
+  assert.throws(() => validateDecodedPhotoDimensions(12000, 100), error => error.code === "dimensions-too-large");
 });
 
 test("structurally invalid legacy data is not migrated into a blank CV", () => {

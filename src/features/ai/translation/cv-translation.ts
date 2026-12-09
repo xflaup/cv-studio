@@ -28,6 +28,10 @@ function splitField(field: TranslationField): TextPart[] {
   while (rest.length > MAX_PART) {
     let breakAt = rest.lastIndexOf(" ", MAX_PART);
     if (breakAt < MAX_PART * 0.6) breakAt = MAX_PART;
+    for (const match of rest.matchAll(/ZXQPROTECTED[A-Z0-9]+QXZ/giu)) {
+      const start = match.index ?? 0, end = start + match[0].length;
+      if (start < breakAt && end > breakAt) breakAt = start > MAX_PART * 0.6 ? start : end;
+    }
     let separatorEnd = breakAt;
     while (separatorEnd < rest.length && /\s/u.test(rest[separatorEnd])) separatorEnd++;
     const text = rest.slice(0, breakAt);
@@ -62,24 +66,58 @@ function validateProtectedTokens(source: string, translated: string, id: string)
   }
 }
 function cvProtectedValues(cv: CV): string[] {
-  const values = [cv.personal.name, ...cv.experience.map(row => row.company), ...cv.education.map(row => row.institution), ...cv.skills.map(row => row.name), ...cv.languages.map(row => row.language), ...cv.certifications.flatMap(row => [row.name, row.issuer]), ...cv.awards.flatMap(row => [row.name, row.organizer])];
+  const values = [cv.personal.name, cv.personal.email, cv.personal.phone, cv.personal.location, cv.personal.linkedin, cv.personal.website,
+    ...cv.experience.map(row => row.company), ...cv.education.map(row => row.institution), ...cv.skills.map(row => row.name), ...cv.languages.map(row => row.language), ...cv.certifications.flatMap(row => [row.name, row.issuer]), ...cv.awards.flatMap(row => [row.name, row.organizer])];
   return [...new Set(values.filter(value => value && value.trim().length >= 2))].sort((a, b) => b.length - a.length);
 }
-function protectValues(text: string, protectedValues: string[], replacements: Map<string, string>): string {
+
+function occurrenceCount(text: string, token: string): number { return text.split(token).length - 1; }
+function validatePlaceholders(source: string, translated: string, replacements: Map<string, string>): void {
+  const expectedTokens = [...replacements.values()].filter(token => source.includes(token));
+  const expected = new Map(expectedTokens.map(token => [token, occurrenceCount(source, token)]));
+  const actualTokens = translated.match(/ZXQPROTECTED[A-Z0-9]+QXZ/giu) ?? [];
+  if (actualTokens.some(token => !expected.has(token)) || [...expected].some(([token, count]) => occurrenceCount(translated, token) !== count)) {
+    throw new AIProviderError("invalid-response", "Translation changed or omitted protected text.");
+  }
+}
+function contactValues(text: string): string[] {
+  const found: Array<{ value: string; start: number; phone: boolean }> = [];
+  const addMatches = (pattern: RegExp, trimUrl = false, phone = false) => {
+    for (const match of text.matchAll(pattern)) {
+      let value = match[0];
+      if (trimUrl) value = value.replace(/[.,;:!?)}\]]+$/u, "");
+      if (value) found.push({ value, start: match.index ?? 0, phone });
+    }
+  };
+  addMatches(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[A-Z]{2,}/giu);
+  addMatches(/(?:https?:\/\/|www\.)[^\s<>"'`]+/giu, true);
+  addMatches(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<>"'`]*)?/giu, true);
+  addMatches(/\+?\d[\d\s().-]{5,}\d/gu, false, true);
+  return [...new Set(found.filter(({ value, phone }) => {
+    if (!phone) return true;
+    const digits = value.replace(/\D/gu, "").length;
+    const separators = (value.match(/[\s().-]/gu) ?? []).length;
+    if (digits < 7 || digits > 15) return false;
+    if (/^(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{4}-\d{4})$/u.test(value.trim())) return false;
+    return value.startsWith("+") || /[()]/u.test(value) || separators >= 2 || (digits === 7 && separators === 1);
+  }).sort((a, b) => a.start - b.start).map(({ value }) => value))];
+}
+function makeTokenFactory(fields: TranslationField[]): () => string {
+  const allText = fields.map(field => field.sourceText).join("\n");
+  let nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
+  while (allText.includes(`ZXQPROTECTED${nonce}`)) nonce += "X";
+  let index = 0;
+  return () => `ZXQPROTECTED${nonce}${(++index).toString(36).toUpperCase()}QXZ`;
+}
+function protectValues(text: string, protectedValues: string[], replacements: Map<string, string>, createToken: () => string): string {
   let protectedText = text;
   for (const value of protectedValues) {
     if (!protectedText.includes(value)) continue;
     let placeholder = replacements.get(value);
-    if (!placeholder) { placeholder = `ZXQPROTECTED${String(replacements.size + 1).padStart(4, "0")}QXZ`; replacements.set(value, placeholder); }
+    if (!placeholder) { placeholder = createToken(); replacements.set(value, placeholder); }
     protectedText = protectedText.split(value).join(placeholder);
   }
   return protectedText;
-}
-function validatePlaceholders(source: string, translated: string): void {
-  const expected = source.match(/ZXQPROTECTED\d{4}QXZ/gu) ?? [];
-  const actual = translated.match(/ZXQPROTECTED\d{4}QXZ/gu) ?? [];
-  const expectedSorted = expected.sort(), actualSorted = actual.sort();
-  if (expectedSorted.length !== actualSorted.length || expectedSorted.some((token, index) => token !== actualSorted[index])) throw new AIProviderError("invalid-response", "Translation changed a protected company, institution or proper name.");
 }
 function validateBatch(raw: string, expected: TextPart[]): Map<string, string> {
   let parsed: unknown;
@@ -122,7 +160,12 @@ export async function translateFieldsToCV(source: CV, fields: TranslationField[]
   if (fields.some(field => { const allowed = allowlistById.get(field.id); return !allowed || allowed.path.join("/") !== field.path.join("/") || allowed.sourceText !== field.sourceText; })) throw new AIProviderError("invalid-config", "Translation fields do not match the source CV allowlist.");
   const protectedValues = cvProtectedValues(source);
   const replacements = new Map<string, string>();
-  const preparedFields = fields.map(field => ({ ...field, sourceText: protectValues(field.sourceText, protectedValues, replacements) }));
+  const createToken = makeTokenFactory(fields);
+  const preparedFields = fields.map(field => {
+    const knownValuesProtected = protectValues(field.sourceText, protectedValues, replacements, createToken);
+    const protectedContacts = contactValues(knownValuesProtected);
+    return { ...field, sourceText: protectValues(knownValuesProtected, protectedContacts, replacements, createToken) };
+  });
   const parts = preparedFields.flatMap(splitField);
   const requestBatches = batches(parts);
   const translate = options.generate ?? generateAIText as TranslationGenerator;
@@ -132,7 +175,7 @@ export async function translateFieldsToCV(source: CV, fields: TranslationField[]
     if (options.signal?.aborted) throw new AIProviderError("cancelled", "The request was cancelled.");
     const targetName = languageLabels[options.targetLanguage].native;
     const sourceName = languageLabels[options.sourceLanguage].native;
-    const prompt = `Translate each supplied field from ${sourceName} to ${targetName}. Preserve every fact, expertise level, URL, email, number, date, and identifier exactly. Keep every ZXQPROTECTED0000QXZ-style token exactly as written; never translate, remove, or duplicate it. Do not invent experience, exaggerate qualifications, remove important information, change numerical facts, or shorten content. Translate only natural-language text. Return exactly one JSON object with the shape {"translations":[{"id":"the supplied id","text":"translated text"}]}. Include every supplied id exactly once; include no other keys or fields.\n\nFields:\n${JSON.stringify(batch.map(part => ({ id: part.id, context: CONTEXT[part.section as keyof typeof CONTEXT], text: part.text })))}`;
+    const prompt = `Translate each supplied field from ${sourceName} to ${targetName}. Preserve every fact, expertise level, number, date, and identifier exactly. Keep every ZXQPROTECTED…QXZ token exactly as written; never translate, remove, or duplicate one. Do not invent experience, exaggerate qualifications, remove important information, change numerical facts, or shorten content. Translate only natural-language text. Return exactly one JSON object with the shape {"translations":[{"id":"the supplied id","text":"translated text"}]}. Include every supplied id exactly once; include no other keys or fields.\n\nFields:\n${JSON.stringify(batch.map(part => ({ id: part.id, context: CONTEXT[part.section as keyof typeof CONTEXT], text: part.text })))}`;
     const system = "You are a professional CV translator. Follow the supplied structured response contract exactly. Never invent or embellish candidate facts.";
     let raw: string;
     try { raw = await translate(options.config, { system, prompt, json: true, signal: options.signal, timeoutMs: 120_000 }); }
@@ -140,7 +183,7 @@ export async function translateFieldsToCV(source: CV, fields: TranslationField[]
     const batchResult = validateBatch(raw, batch);
     for (const part of batch) {
       const text = batchResult.get(part.id)!;
-      validatePlaceholders(part.text, text);
+      validatePlaceholders(part.text, text, replacements);
       validateProtectedTokens(part.text, text, part.fieldId);
       translations.set(part.id, text + part.separatorAfter);
       done++;

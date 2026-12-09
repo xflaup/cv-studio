@@ -3,10 +3,11 @@ import { formatBirthDate } from "@/lib/cv-types";
 import { proficiencyLabel, sectionLabelKeys, t } from "@/lib/i18n";
 import Image from "next/image";
 import { Fragment } from "react";
+import { isSupportedProfilePhotoSource } from "@/lib/profile-image";
 
 function Avatar({ cv, shape = "circle" }: { cv: CV; shape?: "circle" | "square" }) {
   const initials = cv.personal.name.trim().split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
-  return cv.personal.photo ? <Image className={"resume-photo " + shape} src={cv.personal.photo} alt="" width={100} height={100} unoptimized /> : <div className={"monogram " + shape}>{initials || "CV"}</div>;
+  return isSupportedProfilePhotoSource(cv.personal.photo) ? <Image className={"resume-photo " + shape} src={cv.personal.photo} alt="" width={100} height={100} unoptimized /> : <div className={"monogram " + shape}>{initials || "CV"}</div>;
 }
 
 function Contact({ cv }: { cv: CV }) {

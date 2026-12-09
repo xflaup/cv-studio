@@ -5,6 +5,7 @@ import { brandPalette } from "@/lib/cv-types";
 import type { CV, Entry, SectionKey } from "@/lib/cv-types";
 import { formatBirthDate } from "@/lib/cv-types";
 import { proficiencyLabel, t } from "@/lib/i18n";
+import { isSupportedProfilePhotoSource } from "@/lib/profile-image";
 
 Font.register({ family: "NotoLatin", src: "/fonts/noto-sans-latin-400-normal.woff" });
 Font.register({ family: "NotoLatinExt", src: "/fonts/noto-sans-latin-ext-400-normal.woff" });
@@ -111,10 +112,10 @@ function SkillItems({ cv, styles, light = false }: { cv: CV; styles: ReturnType<
     {skills.map((skill, i) => <PdfText key={skill.id || i} value={skill.name + (skill.level ? " · " + proficiencyLabel(skill.level, cv.language) : "")} style={light ? styles.skillLight : styles.skill} body />)}
   </View>)}</>;
 }
-function Side({ cv, styles, light = false, showSections = true }: { cv: CV; styles: ReturnType<typeof makeStyles>; light?: boolean; showSections?: boolean }) {
+function Side({ cv, styles, photo, light = false, showSections = true }: { cv: CV; styles: ReturnType<typeof makeStyles>; photo: string; light?: boolean; showSections?: boolean }) {
   const c = t(cv.language);
   return <>
-    {cv.personal.photo ? <Image src={cv.personal.photo} style={light ? styles.avatarSquare : styles.avatar} /> : <PdfText value={cv.personal.name.split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase() || "CV"} style={styles.initials} />}
+    {photo ? <Image src={photo} style={light ? styles.avatarSquare : styles.avatar} /> : <PdfText value={cv.personal.name.split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase() || "CV"} style={styles.initials} />}
     <CvSection title={c.contact} styles={styles} light={light} sidebar><Contact cv={cv} styles={styles} light={light} /></CvSection>
     {showSections && cv.sectionOrder.filter(key => key === "skills" || key === "languages").map(key => key === "skills" && cv.visibility.skills && cv.skills.some(x => x.name.trim()) ? <CvSection key={key} title={c.techSkills} styles={styles} light={light} sidebar><SkillItems cv={cv} styles={styles} light={light} /></CvSection> : key === "languages" && cv.visibility.languages && cv.languages.some(x => x.language) ? <CvSection key={key} title={c.languagesDoc} styles={styles} light={light} sidebar>{cv.languages.filter(x => x.language).map((x, i) => <PdfText key={x.id || i} value={x.language + (x.level ? " · " + proficiencyLabel(x.level, cv.language) : "")} style={light ? styles.contactLight : styles.contact} body />)}</CvSection> : null)}
   </>;
@@ -122,6 +123,7 @@ function Side({ cv, styles, light = false, showSections = true }: { cv: CV; styl
 
 export default function CVDocument({ cv, mode = "digital" }: { cv: CV; mode?: "digital" | "print" }) {
   const s = makeStyles(cv, mode), c = t(cv.language), printMode = mode === "print";
+  const photo = isSupportedProfilePhotoSource(cv.personal.photo) ? cv.personal.photo : "";
   const on = (key: SectionKey) => cv.visibility[key];
   const sidebarTemplate = cv.template === "modern" || cv.template === "creative";
   // Sidebars have finite page height. Move dense skill/language sections to
@@ -168,10 +170,10 @@ export default function CVDocument({ cv, mode = "digital" }: { cv: CV; mode?: "d
   return <Document title={(cv.personal.name || c.pdfDocument) + " — " + c.pdfDocument} author="xflaup" language={cv.language}>
     <Page size="A4" style={s.page} wrap>
       {sidebarTemplate && <View fixed render={({ pageNumber }) => pageNumber === 1 ? <View style={modern ? s.modernBackdrop : s.creativeBackdrop} /> : null} />}
-      {modern && <View style={s.row}><View style={s.side}><Side cv={cv} styles={s} showSections={!moveSidebarSectionsToMain} /></View><View style={s.main}>{heading}{orderedContent(false)}</View></View>}
-      {creative && <View style={s.row}><View style={s.creativeSide}><Side cv={cv} styles={s} light={creative && !printMode} showSections={!moveSidebarSectionsToMain} /></View><View style={s.creativeMain}><PdfText value={"01 / " + c.personal.toUpperCase()} style={s.eyebrow} />{heading}{orderedContent(false)}</View></View>}
-      {editorial && <View style={s.full}><PdfText value={c.pdfDocument.toUpperCase() + " · " + (cv.personal.location || c.about.toUpperCase())} style={s.eyebrow} /><PdfText value={cv.personal.name || c.pdfNamePlaceholder} style={s.nameEditorial} />{cv.personal.photo && <Image src={cv.personal.photo} style={s.avatar} />}<View style={s.rule} /><Contact cv={cv} styles={s} />{orderedContent(false)}</View>}
-      {cv.template === "professional" && <View style={s.full}>{heading}{cv.personal.photo && <Image src={cv.personal.photo} style={s.avatarSquare} />}<Contact cv={cv} styles={s} /><View style={s.rule} />{orderedContent(false)}</View>}
+      {modern && <View style={s.row}><View style={s.side}><Side cv={cv} styles={s} photo={photo} showSections={!moveSidebarSectionsToMain} /></View><View style={s.main}>{heading}{orderedContent(false)}</View></View>}
+      {creative && <View style={s.row}><View style={s.creativeSide}><Side cv={cv} styles={s} photo={photo} light={creative && !printMode} showSections={!moveSidebarSectionsToMain} /></View><View style={s.creativeMain}><PdfText value={"01 / " + c.personal.toUpperCase()} style={s.eyebrow} />{heading}{orderedContent(false)}</View></View>}
+      {editorial && <View style={s.full}><PdfText value={c.pdfDocument.toUpperCase() + " · " + (cv.personal.location || c.about.toUpperCase())} style={s.eyebrow} /><PdfText value={cv.personal.name || c.pdfNamePlaceholder} style={s.nameEditorial} />{photo && <Image src={photo} style={s.avatar} />}<View style={s.rule} /><Contact cv={cv} styles={s} />{orderedContent(false)}</View>}
+      {cv.template === "professional" && <View style={s.full}>{heading}{photo && <Image src={photo} style={s.avatarSquare} />}<Contact cv={cv} styles={s} /><View style={s.rule} />{orderedContent(false)}</View>}
       {printMode && <Text fixed style={s.pageNumber} render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`} />}
     </Page>
   </Document>;
